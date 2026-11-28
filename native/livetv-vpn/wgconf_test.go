@@ -28,7 +28,7 @@ func TestParseWireGuardAccepts(t *testing.T) {
 }
 
 func TestParseWireGuardAcceptsByteOrderMark(t *testing.T) {
-	if _, err := parseWireGuard("﻿" + sample("")); err != nil {
+	if _, err := parseWireGuard("\ufeff" + sample("")); err != nil {
 		t.Fatal(err)
 	}
 }

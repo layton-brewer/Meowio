@@ -31,7 +31,7 @@ var errWgFormat = errors.New("WireGuard configuration is invalid.")
 
 func parseWireGuard(text string) (*wgProfile, error) {
 	// Notepad and other Windows editors can save "UTF-8 with BOM"; TrimSpace does not remove it.
-	text = strings.TrimPrefix(text, "﻿")
+	text = strings.TrimPrefix(text, "\ufeff")
 	profile := &wgProfile{mtu: 1280}
 	section := ""
 	peers := 0
