@@ -838,7 +838,6 @@ internal class AudioSubtitleSyncController(
     private var fallbackCandidates: List<ReferenceCandidate> = emptyList()
 
     @Volatile
-    @Volatile
     private var fallbackState = FallbackState.Idle
     private val fallbackListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
