@@ -1,7 +1,7 @@
 name: Apple TV
 
 # Builds Meowio-tvos.ipa and attaches it to the same "Meowio vX.Y.Z" release page as every other app.
-# A tvOS-only change builds only this. Bump MEOWIO_TAG together with release.yml, apple.yml and windows.yml.
+# A tvOS-only change builds only this. The version comes from the VERSION file at the repository root.
 # If the build is cancelled while it waits for a macOS runner, run it again from the Actions tab.
 on:
   push:
@@ -9,20 +9,20 @@ on:
     paths:
       - "tvos/**"
       - ".github/scripts/tvos_build_secrets.py"
+      - "VERSION"
       - ".github/workflows/appletv.yml"
   # Pull requests build as a compile check; only main publishes.
   pull_request:
     paths:
       - "tvos/**"
       - ".github/scripts/tvos_build_secrets.py"
+      - "VERSION"
       - ".github/workflows/appletv.yml"
   workflow_dispatch:
 
-env:
-  MEOWIO_TAG: v0.2.84
-
+# Read-only by default; only the jobs that attach files to the release get write access.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: appletv-${{ github.ref }}
@@ -38,6 +38,14 @@ jobs:
         working-directory: tvos
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
 
       - name: Toolchain
         run: |
@@ -90,8 +98,10 @@ jobs:
           shasum -a 256 Meowio-tvos.ipa
 
       # The same app, with the same keys, built for the Apple TV Simulator on an Apple Silicon Mac,
-      # so the release can be tried without an Apple TV. It is kept as a private workflow artifact only
-      # (never on the release page); test-apple-tv.command on the Mac fetches it with gh.
+      # so the release can be tried without an Apple TV. It is kept as a workflow artifact only (never on
+      # the release page). On a public repository any signed-in GitHub user can download workflow
+      # artifacts, and this one carries the same embedded keys as the IPA. Fetch it with
+      # `gh run download <run-id> -n <artifact name>`.
       - name: Build for the Apple TV Simulator
         run: |
           xcodebuild -project Meowio.xcodeproj -scheme Meowio -configuration Release \
@@ -123,8 +133,19 @@ jobs:
     # Waits on a cheap Linux runner instead of the Mac.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     timeout-minutes: 100
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: Meowio-tvos
@@ -141,8 +162,9 @@ jobs:
           for i in 1 2 3 4 5 6; do
             gh release upload "$MEOWIO_TAG" Meowio-tvos.ipa --clobber || true
             sleep 20
-            gh release view "$MEOWIO_TAG" --json assets -q '.assets[] | select(.state == "uploaded") | .name' | grep -qxF "$(basename Meowio-tvos.ipa)" && exit 0
+            # The file on the page must be this build (same size), not just a file with this name.
+            [ "$(gh release view "$MEOWIO_TAG" --json assets -q ".assets[] | select(.state == \"uploaded\" and .name == \"$(basename Meowio-tvos.ipa)\") | .size")" = "$(wc -c < Meowio-tvos.ipa | tr -d ' ')" ] && exit 0
             sleep 40
           done
-          echo "::error::No $MEOWIO_TAG release page to attach to. Bump MEOWIO_TAG together with release.yml."
+          echo "::error::No $MEOWIO_TAG release page to attach to. The Android release (release.yml) creates it."
           exit 1

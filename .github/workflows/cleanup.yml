@@ -1,7 +1,7 @@
 name: Repo cleanup
 
 # Housekeeping only: never touches releases, tags, main or app code.
-# - deletes branches whose pull request was merged (or that are already in main),
+# - deletes branches whose pull request was merged (or that are already in main and idle for 14 days),
 #   unless a PR is still open or the branch is in KEEP_BRANCHES
 # - deletes failed, cancelled and skipped workflow runs, runs of workflows that no longer exist,
 #   and finished branch/PR runs older than 7 days (their artifacts go with them)
@@ -56,8 +56,11 @@ jobs:
             if awk -F'\t' -v b="$branch" '$1=="open" && $3==b {f=1} END {exit !f}' "$RUNNER_TEMP/prs.tsv"; then
               echo "keep $branch (open PR)"; continue
             fi
+            # A branch already contained in main counts as merged only once it has been idle for 14 days,
+            # so a branch that was just created (no commits of its own yet) is not deleted.
+            idle=$(( $(date +%s) - $(git log -1 --format=%ct "$sha") > 14 * 86400 ))
             if awk -F'\t' -v s="$sha" '$2=="true" && $4==s {f=1} END {exit !f}' "$RUNNER_TEMP/prs.tsv" \
-               || git merge-base --is-ancestor "$sha" "origin/$default"; then
+               || { [ "$idle" = 1 ] && git merge-base --is-ancestor "$sha" "origin/$default"; }; then
               echo "delete $branch"
               [ "$DRY_RUN" = "true" ] || gh api -X DELETE "repos/$REPO/git/refs/heads/$branch" --silent || echo "  could not delete $branch"
             else
@@ -68,15 +71,16 @@ jobs:
       - name: Delete old workflow runs
         run: |
           set -u
-          live=$(gh api "repos/$REPO/actions/workflows?per_page=100" --jq '[.workflows[] | select(.state=="active") | .id | tostring] | join(" ")')
+          live=$(gh api "repos/$REPO/actions/workflows?per_page=100" --jq '[.workflows[] | select(.state != "deleted") | .id | tostring] | join(" ")')
           cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
           # The runs list is heavy; page through it in small pages with retries (it 502s on big ones).
           : > "$RUNNER_TEMP/runs.tsv"
           page=1
           while :; do
             for try in 1 2 3 4 5; do
-              out=$(gh api "repos/$REPO/actions/runs?status=completed&per_page=30&page=$page" \
-                --jq '.workflow_runs[] | [.id, .workflow_id, (.conclusion // ""), .head_branch, .created_at, .name] | @tsv') && break
+              # No status= filter: filtered lists stop at 1000 results. Unfinished runs are skipped below.
+              out=$(gh api "repos/$REPO/actions/runs?per_page=30&page=$page" \
+                --jq '.workflow_runs[] | [.id, .workflow_id, (if .status == "completed" then (.conclusion // "") else "__running__" end), .head_branch, .created_at, .name] | @tsv') && break
               out="__error__"; sleep $((try * 5))
             done
             [ "$out" = "__error__" ] && { echo "runs page $page kept failing, stopping here"; break; }
@@ -87,6 +91,7 @@ jobs:
           count=0
           while IFS=$'\t' read -r id wf conclusion branch created name; do
             [ "$id" = "$SELF_RUN" ] && continue
+            [ "$conclusion" = "__running__" ] && continue
             reason=""
             case " $live " in *" $wf "*) ;; *) reason="workflow removed" ;; esac
             case "$conclusion" in failure|cancelled|skipped|startup_failure|timed_out|action_required|stale) reason="${reason:-$conclusion}" ;; esac

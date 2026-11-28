@@ -11,13 +11,34 @@ import datetime
 import hashlib
 import json
 import os
+import plistlib
+import re
 import sys
+import zipfile
 
 tag, ipa, notes_path, out = sys.argv[1:5]
 repo = os.environ.get("GITHUB_REPOSITORY", "layton-brewer/Meowio")
 version = tag.lstrip("v")
 size = os.path.getsize(ipa)
 digest = hashlib.sha256(open(ipa, "rb").read()).hexdigest()
+
+
+def bundle_version(path, fallback):
+    """CFBundleVersion of the app inside the IPA. AltStore compares it with the installed app, so it must match."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            for name in z.namelist():
+                if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name):
+                    value = plistlib.loads(z.read(name)).get("CFBundleVersion")
+                    if value:
+                        return str(value)
+    except (OSError, zipfile.BadZipFile, plistlib.InvalidFileException):
+        pass
+    print(f"warning: CFBundleVersion not found in {path}; using {fallback}", file=sys.stderr)
+    return fallback
+
+
+build = bundle_version(ipa, version)
 notes = ""
 if os.path.exists(notes_path):
     notes = open(notes_path, encoding="utf-8").read().strip()
@@ -45,7 +66,7 @@ app = {
     "versions": [
         {
             "version": version,
-            "buildVersion": version,
+            "buildVersion": build,
             "date": date,
             "localizedDescription": notes,
             "downloadURL": download,

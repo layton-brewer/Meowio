@@ -147,6 +147,7 @@ import com.nuvio.tv.core.auth.DeviceSessionRegistration
 import com.nuvio.tv.core.deeplink.DeepLinkHandler
 import com.nuvio.tv.core.deeplink.DeepLinkInstallResult
 import com.nuvio.tv.data.repository.TrackingAddonConsentController
+import com.nuvio.tv.ui.components.AddonInstallConfirmDialog
 import com.nuvio.tv.ui.components.TrackingAddonConsentDialog
 import com.nuvio.tv.core.deeplink.DeepLinkParser
 import com.nuvio.tv.core.player.PlayerWindowBackdrop
@@ -881,23 +882,34 @@ open class MainActivity : ComponentActivity() {
 
                     val pendingTrackingInstall by trackingAddonConsentController.pending.collectAsState()
                     pendingTrackingInstall?.let { pending ->
-                        TrackingAddonConsentDialog(
-                            addonName = pending.addon.displayName.ifBlank { pending.addon.baseUrl },
-                            onInstall = {
-                                lifecycleScope.launch {
-                                    val installed = trackingAddonConsentController.install() ?: return@launch
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(
-                                            R.string.addon_install_success,
-                                            installed.displayName.ifBlank { installed.baseUrl }
-                                        ),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            },
-                            onDismiss = trackingAddonConsentController::dismiss
-                        )
+                        val addonName = pending.addon.displayName.ifBlank { pending.addon.baseUrl }
+                        val onInstall: () -> Unit = {
+                            lifecycleScope.launch {
+                                val installed = trackingAddonConsentController.install() ?: return@launch
+                                Toast.makeText(
+                                    context,
+                                    context.getString(
+                                        R.string.addon_install_success,
+                                        installed.displayName.ifBlank { installed.baseUrl }
+                                    ),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                        if (pending.isTracking) {
+                            TrackingAddonConsentDialog(
+                                addonName = addonName,
+                                onInstall = onInstall,
+                                onDismiss = trackingAddonConsentController::dismiss
+                            )
+                        } else {
+                            AddonInstallConfirmDialog(
+                                addonName = addonName,
+                                installUrl = pending.installUrl,
+                                onInstall = onInstall,
+                                onDismiss = trackingAddonConsentController::dismiss
+                            )
+                        }
                     }
 
                     if (needsEssentialAddonSetup) {

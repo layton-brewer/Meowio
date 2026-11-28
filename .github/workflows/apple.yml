@@ -10,6 +10,10 @@ on:
       - "apple/**"
       - "mobile/composeApp/src/commonMain/**"
       - "mobile/composeApp/src/fullCommonMain/**"
+      - "native/**"
+      - "windows/meowio.ico"
+      - ".github/scripts/**"
+      - "VERSION"
       - ".github/workflows/apple.yml"
   # Pull requests build everything as a compile check; only main attaches files to the release.
   pull_request:
@@ -20,16 +24,20 @@ on:
       - "apple/**"
       - "mobile/composeApp/src/commonMain/**"
       - "mobile/composeApp/src/fullCommonMain/**"
+      - "native/**"
+      - "windows/meowio.ico"
+      - ".github/scripts/**"
+      - "VERSION"
       - ".github/workflows/apple.yml"
   workflow_dispatch:
 
-env:
-  # Builds attach to this release page. Bump together with the version numbers below and the tag in release.yml.
-  # Apple TV builds in appletv.yml and attaches to the same page, so tvOS changes never rebuild these.
-  MEOWIO_TAG: v0.2.84
+# Builds attach to the "Meowio v<VERSION>" release page; the version is read from the VERSION file.
+# Apple TV builds in appletv.yml and attaches to the same page, so tvOS changes never rebuild these.
+# Mac runners only build; the waits for the release page and the uploads run on cheap Linux runners.
 
+# Read-only by default; only the jobs that attach files to the release get write access.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: apple-${{ github.ref }}
@@ -40,6 +48,15 @@ jobs:
     name: Prepare release
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
       - name: Check a Meowio release exists
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,13 +81,21 @@ jobs:
       NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx4608M
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Cache Kotlin Native
         uses: actions/cache@v4
@@ -113,7 +138,10 @@ jobs:
 
       - name: Fetch MPVKit
         run: |
-          git clone --depth 1 --branch Nuvio https://github.com/NuvioMedia/MPVKit.git MPVKit
+          # The Nuvio branch, pinned by commit so a new push there cannot change a shipped build.
+          git init -q MPVKit
+          git -C MPVKit fetch -q --depth 1 https://github.com/NuvioMedia/MPVKit.git 1671d3016195f8a703cc21296121ea6b988325a8
+          git -C MPVKit checkout -q FETCH_HEAD
 
       - uses: actions/setup-go@v5
         with:
@@ -140,27 +168,6 @@ jobs:
           path: mobile/build/ios-ipa/Meowio-ios.ipa
           retention-days: 14
 
-      - name: Attach to this version's Meowio release
-        # Only main publishes. Other branches keep their build as a workflow artifact.
-        if: github.ref == 'refs/heads/main'
-        working-directory: ${{ github.workspace }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          # Wait for this version's release page (the Android build creates it), then attach.
-          for i in $(seq 1 80); do gh release view "$MEOWIO_TAG" >/dev/null 2>&1 && break; sleep 60; done
-          # The Android release step carries older builds over right after it creates the page; let it finish,
-          # then upload and confirm the file is really on the page (a concurrent carry-over can drop it).
-          sleep 240
-          for i in 1 2 3 4 5 6; do
-            gh release upload "$MEOWIO_TAG" mobile/build/ios-ipa/Meowio-ios.ipa --clobber || true
-            sleep 20
-            gh release view "$MEOWIO_TAG" --json assets -q '.assets[] | select(.state == "uploaded") | .name' | grep -qxF "$(basename mobile/build/ios-ipa/Meowio-ios.ipa)" && exit 0
-            sleep 40
-          done
-          exit 1
-
   macos:
     needs: [release]
     name: Build macOS DMG (unsigned, ${{ matrix.arch }})
@@ -175,13 +182,21 @@ jobs:
             arch: arm64
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - name: Fetch desktop sources
         run: |
@@ -191,7 +206,8 @@ jobs:
           git init desktop
           cd desktop
           git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
-          git fetch --depth 1 origin refs/tags/0.1.38-alpha
+          # Tag 0.1.38-alpha, pinned by commit because a tag can be moved.
+          git fetch --depth 1 origin 35bdb2a77ca86b4141588832a3fc3ca0c80bfc4d
           git checkout --force FETCH_HEAD
           git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${{ matrix.arch }}/**" --exclude=""
 
@@ -221,7 +237,7 @@ jobs:
         run: |
           printf 'NUVIO_SUPABASE_URL=%s\nNUVIO_SUPABASE_ANON_KEY=%s\n' "$NUVIO_SUPABASE_URL" "$NUVIO_SUPABASE_ANON_KEY" > local.properties
           bash "$GITHUB_WORKSPACE/.github/scripts/add_tracking_keys.sh" local.properties
-          ./gradlew :composeApp:packageReleaseDmg -Pcompose.desktop.packaging.checkJdkVendor=false -Pnuvio.macos.arch=${{ matrix.arch }} -Pnuvio.desktop.versionName=0.2.84 --no-daemon --no-configuration-cache --max-workers=2
+          ./gradlew :composeApp:packageReleaseDmg -Pcompose.desktop.packaging.checkJdkVendor=false -Pnuvio.macos.arch=${{ matrix.arch }} -Pnuvio.desktop.versionName=${MEOWIO_TAG#v} --no-daemon --no-configuration-cache --max-workers=2
           find composeApp/build -name "*.dmg"
 
       - name: Collect DMG
@@ -237,27 +253,65 @@ jobs:
           path: out/*.dmg
           retention-days: 14
 
-      - name: Attach to this version's Meowio release
-        # Only main publishes. Other branches keep their build as a workflow artifact.
-        if: github.ref == 'refs/heads/main'
-        working-directory: ${{ github.workspace }}
+  macos-attach:
+    name: Attach macOS DMG to this version's Meowio release
+    needs: [macos]
+    # Only main publishes. Other branches keep their build as a workflow artifact.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Meowio-macos-arm64
+          path: out
+      - name: Attach Meowio-macos-arm64.dmg
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           # Wait for this version's release page (the Android build creates it), then attach.
           for i in $(seq 1 80); do gh release view "$MEOWIO_TAG" >/dev/null 2>&1 && break; sleep 60; done
-          for i in 1 2 3 4; do gh release upload "$MEOWIO_TAG" "out/Meowio-macos-${{ matrix.arch }}.dmg" --clobber && exit 0; sleep 30; done
+          # The Android release step carries older builds over right after it creates the page; let it finish.
+          sleep 240
+          for i in 1 2 3 4 5 6; do
+            gh release upload "$MEOWIO_TAG" out/Meowio-macos-arm64.dmg --clobber || true
+            sleep 20
+            # The file on the page must be this build (same size), not just a file with this name.
+            [ "$(gh release view "$MEOWIO_TAG" --json assets -q ".assets[] | select(.state == \"uploaded\" and .name == \"$(basename out/Meowio-macos-arm64.dmg)\") | .size")" = "$(wc -c < out/Meowio-macos-arm64.dmg | tr -d ' ')" ] && exit 0
+            sleep 40
+          done
           exit 1
 
   altstore:
     needs: [ios]
-    name: AltStore and SideStore source
+    name: Attach iOS IPA and AltStore source
     # Only main publishes. The source is one small file attached to the version's release page.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: Meowio-ios
@@ -275,9 +329,18 @@ jobs:
           # then upload and confirm the file is really on the page (a concurrent carry-over can drop it).
           sleep 240
           for i in 1 2 3 4 5 6; do
+            gh release upload "$MEOWIO_TAG" ipa/Meowio-ios.ipa --clobber || true
+            sleep 20
+            # The file on the page must be this build (same size), not just a file with this name.
+            [ "$(gh release view "$MEOWIO_TAG" --json assets -q ".assets[] | select(.state == \"uploaded\" and .name == \"$(basename ipa/Meowio-ios.ipa)\") | .size")" = "$(wc -c < ipa/Meowio-ios.ipa | tr -d ' ')" ] && { ipa_ok=1; break; }
+            sleep 40
+          done
+          [ "${ipa_ok:-0}" = 1 ] || { echo "::error::Meowio-ios.ipa did not attach"; exit 1; }
+          for i in 1 2 3 4 5 6; do
             gh release upload "$MEOWIO_TAG" altstore.json --clobber || true
             sleep 20
-            gh release view "$MEOWIO_TAG" --json assets -q '.assets[] | select(.state == "uploaded") | .name' | grep -qxF "$(basename altstore.json)" && exit 0
+            # The file on the page must be this build (same size), not just a file with this name.
+            [ "$(gh release view "$MEOWIO_TAG" --json assets -q ".assets[] | select(.state == \"uploaded\" and .name == \"$(basename altstore.json)\") | .size")" = "$(wc -c < altstore.json | tr -d ' ')" ] && exit 0
             sleep 40
           done
           exit 1

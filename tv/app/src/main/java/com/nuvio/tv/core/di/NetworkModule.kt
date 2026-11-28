@@ -43,6 +43,7 @@ import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import com.nuvio.tv.core.network.IPv4FirstDns
+import com.nuvio.tv.core.network.LocalNetworkHosts
 import com.nuvio.tv.core.diagnostics.SentryNetworkBreadcrumbInterceptor
 import java.io.File
 import java.security.SecureRandom
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Named
 import javax.inject.Singleton
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
@@ -163,6 +165,32 @@ object NetworkModule {
             .hostnameVerifier { _, _ -> true }
             .build()
     }
+
+    /**
+     * Client for add-on API calls (manifests, catalogs, streams). Add-on URLs often carry debrid or
+     * API keys, so certificates are checked normally; only a host on the user's own network falls
+     * back to [provideAddonPermissiveOkHttpClient] when its certificate is rejected (self-hosted
+     * add-ons with self-signed certificates).
+     */
+    @Provides
+    @Singleton
+    @Named("addonVerified")
+    fun provideAddonVerifiedOkHttpClient(
+        @ApplicationContext context: Context,
+        okHttpClient: OkHttpClient,
+        @Named("addonPermissive") permissiveClient: OkHttpClient
+    ): OkHttpClient = okHttpClient.newBuilder()
+        .cache(Cache(File(context.cacheDir, "addon_verified_http_cache"), 50L * 1024 * 1024))
+        .addInterceptor { chain ->
+            val request = chain.request()
+            try {
+                chain.proceed(request)
+            } catch (e: SSLException) {
+                if (!LocalNetworkHosts.isLocal(request.url.host)) throw e
+                permissiveClient.newCall(request).execute()
+            }
+        }
+        .build()
 
     @Provides
     @Singleton
@@ -303,7 +331,7 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideRetrofit(
-        @Named("addonPermissive") okHttpClient: OkHttpClient,
+        @Named("addonVerified") okHttpClient: OkHttpClient,
         moshi: Moshi
     ): Retrofit =
         Retrofit.Builder()

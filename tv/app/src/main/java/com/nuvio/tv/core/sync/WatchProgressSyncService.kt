@@ -426,6 +426,9 @@ class WatchProgressSyncService @Inject constructor(
                 Log.d(TAG, "syncDeltaFromRemote: pulling progress delta page $page from cursor $cursor for profile $profileId")
                 val events = try {
                     pullDeltaPage(profileId, cursor)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    // A cancelled sync (profile switch, sign-out) must stop, not start a full snapshot pull.
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "syncDeltaFromRemote: delta pull unavailable, falling back to snapshot for profile $profileId", e)
                     val fallbackResult = pullSnapshotFromRemote(profileId, resetDeltaState = true)

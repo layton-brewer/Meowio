@@ -5,6 +5,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.nuvio.tv.core.network.IPv4FirstDns
+import com.nuvio.tv.core.network.LocalNetworkHosts
 import com.nuvio.tv.core.network.PlaybackSocketFactory
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -97,7 +98,10 @@ internal object PlayerPlaybackNetworking {
                 try {
                     chain.proceed(request)
                 } catch (e: SSLException) {
-                    // Fallback to trust-all client if standard system SSL fails (e.g. self-signed local server)
+                    // Self-signed servers on the user's own network fall back to the trust-all client.
+                    // A public host that fails certificate checks may be an interception attempt:
+                    // retrying it without checks would hand the request, and its headers, to the interceptor.
+                    if (!LocalNetworkHosts.isLocal(request.url.host)) throw e
                     trustAllPlaybackHttpClient.newCall(request).execute()
                 }
             }

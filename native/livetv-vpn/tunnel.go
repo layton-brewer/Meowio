@@ -117,7 +117,9 @@ func (t *httpTunnel) configure(input tunnelInput) error {
 	}
 	transport := privateTransport(network.DialContext)
 	t.mu.Lock()
-	if t.closed || t.device != nil {
+	// A handle carries one engine: refuse WireGuard once an OpenVPN packet link is attached,
+	// otherwise the link's transport would be replaced without being closed.
+	if t.closed || t.device != nil || t.packetLink != nil {
 		t.mu.Unlock()
 		transport.CloseIdleConnections()
 		dev.Close()
@@ -392,3 +394,7 @@ func isLoopback(host string) bool {
 	address, err := netip.ParseAddr(host)
 	return err == nil && address.IsLoopback()
 }
+
+// Deferred by every function the apps call through cgo: a panic must not cross into Kotlin or
+// Swift, where it would end the whole app. The caller then sees the zero result, which means failure.
+func swallowPanic() { _ = recover() }

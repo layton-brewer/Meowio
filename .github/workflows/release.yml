@@ -7,6 +7,8 @@ on:
       - "tv/**"
       - "mobile/**"
       - "native/**"
+      - ".github/scripts/add_tracking_keys.sh"
+      - "VERSION"
       - ".github/workflows/release.yml"
   # Pull requests build both APKs as a compile check; only main publishes (also from the Actions tab).
   pull_request:
@@ -14,6 +16,8 @@ on:
       - "tv/**"
       - "mobile/**"
       - "native/**"
+      - ".github/scripts/add_tracking_keys.sh"
+      - "VERSION"
       - ".github/workflows/release.yml"
   workflow_dispatch:
 
@@ -34,13 +38,21 @@ jobs:
         working-directory: tv
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       # Private settings (account server address and keys) come from repository
       # secrets only. They are never stored in the repository.
@@ -83,7 +95,9 @@ jobs:
       # (the build still works, but updates won't install over an older one).
       - name: Prepare signing key
         env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          # Pull requests always get the throwaway key: PR code must never be signed with the
+          # release key, or its APK would install as an update over users' apps.
+          SIGNING_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.SIGNING_KEYSTORE_BASE64 || '' }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
@@ -111,7 +125,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build
-        run: ./gradlew :app:assembleFullDebug -Pmeowio.armOnly=true -Pnuvio.app.versionName=0.2.84 -Pnuvio.app.versionCode=$((2000 + ${{ github.run_number }})) --stacktrace
+        run: ./gradlew :app:assembleFullDebug -Pmeowio.armOnly=true -Pnuvio.app.versionName=${MEOWIO_TAG#v} -Pnuvio.app.versionCode=$((2000 + ${{ github.run_number }})) --stacktrace
 
       - name: Rename APK
         run: |
@@ -150,13 +164,21 @@ jobs:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
       - uses: actions/setup-go@v5
         with:
@@ -193,7 +215,9 @@ jobs:
 
       - name: Prepare signing key
         env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          # Pull requests always get the throwaway key: PR code must never be signed with the
+          # release key, or its APK would install as an update over users' apps.
+          SIGNING_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.SIGNING_KEYSTORE_BASE64 || '' }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
@@ -217,7 +241,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build
-        run: ./gradlew :androidApp:assembleFullDebug "-Dorg.gradle.jvmargs=-Xmx7g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=2 -Pmeowio.armOnly=true -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore -Pnuvio.app.versionName=0.2.84 -Pnuvio.app.versionCode=$((3000 + ${{ github.run_number }})) --stacktrace
+        run: ./gradlew :androidApp:assembleFullDebug "-Dorg.gradle.jvmargs=-Xmx7g -XX:MaxMetaspaceSize=1536m -Dfile.encoding=UTF-8" -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=2 -Pmeowio.armOnly=true -Pnuvio.android.distribution=full -Pnuvio.ios.distribution=appstore -Pnuvio.app.versionName=${MEOWIO_TAG#v} -Pnuvio.app.versionCode=$((3000 + ${{ github.run_number }})) --stacktrace
 
       - name: Rename APK
         run: cp androidApp/build/outputs/apk/full/debug/androidApp-full-debug.apk "$RUNNER_TEMP/Meowio-mobile.apk"
@@ -245,12 +269,22 @@ jobs:
   release:
     name: Publish release
     needs: [tv, mobile]
-    if: github.event_name != 'pull_request'
+    # Only main publishes; a manual run from another branch must not tag and publish its code.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           path: apks
@@ -260,13 +294,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v0.2.84"
+          tag="$MEOWIO_TAG"
           cat > notes.md <<'NOTES'
-          ## What's new in 0.2.84
+          ## What's new in @@VERSION@@
 
-          - Cloud library shows your Real-Debrid torrents again. One torrent that was still downloading (Real-Debrid reports its progress as a fraction, like 12.5%) made the whole list unreadable, and the Cloud tab said "Nothing here yet". Each torrent is now read on its own, so one odd entry can't empty the list.
-          - When the cloud library can't load, it shows the reason instead of an empty page.
-          - Small episode files (under 30 MB, common with the Smallest size setting) were mistaken for Real-Debrid placeholder clips and skipped, so those episodes never downloaded. Only files under 8 MB count as placeholders now.
+          - Phone downloads keep going when the connection changes (Wi-Fi to mobile data and back). The download carries on over the new network from where it was, instead of failing after a few retries.
+          - Stopping a download from Android's own controls now pauses it, including a queued download that was running at the time, so it doesn't start again by itself.
+          - Live TV VPN starts again on the Android TV app, and a WireGuard file saved with a byte-order mark imports. VPN errors no longer close the app.
+          - Add-ons opened from a stremio:// link ask before installing on the TV.
+          - Add-on and playback connections check certificates. Servers on your own network (LAN addresses, .local names, Tailscale) still work with self-signed certificates.
+          - Apple TV and iPhone backup server, plugin and player fixes, and the Apple TV Real-Debrid check never touches torrents already in your account.
+          - Desktop settings are saved safely, so a crash while saving can't wipe them.
 
           ## Download
 
@@ -274,22 +312,22 @@ jobs:
 
           | Device | File |
           | --- | --- |
-          | Android TV, Google TV, Fire TV (Android-based) | [Meowio-tv.apk](https://github.com/REPO/releases/download/TAG/Meowio-tv.apk) |
-          | Android phone or tablet | [Meowio-mobile.apk](https://github.com/REPO/releases/download/TAG/Meowio-mobile.apk) |
-          | iPhone / iPad | [Meowio-ios.ipa](https://github.com/REPO/releases/download/TAG/Meowio-ios.ipa) |
-          | Mac, Apple Silicon | [Meowio-macos-arm64.dmg](https://github.com/REPO/releases/download/TAG/Meowio-macos-arm64.dmg) |
-          | Apple TV | [Meowio-tvos.ipa](https://github.com/REPO/releases/download/TAG/Meowio-tvos.ipa) |
-          | Windows 10/11 (64-bit) | [Meowio-windows-x64.exe](https://github.com/REPO/releases/download/TAG/Meowio-windows-x64.exe) |
+          | Android TV, Google TV, Fire TV (Android-based) | [Meowio-tv.apk](https://github.com/@@REPO@@/releases/download/@@TAG@@/Meowio-tv.apk) |
+          | Android phone or tablet | [Meowio-mobile.apk](https://github.com/@@REPO@@/releases/download/@@TAG@@/Meowio-mobile.apk) |
+          | iPhone / iPad | [Meowio-ios.ipa](https://github.com/@@REPO@@/releases/download/@@TAG@@/Meowio-ios.ipa) |
+          | Mac, Apple Silicon | [Meowio-macos-arm64.dmg](https://github.com/@@REPO@@/releases/download/@@TAG@@/Meowio-macos-arm64.dmg) |
+          | Apple TV | [Meowio-tvos.ipa](https://github.com/@@REPO@@/releases/download/@@TAG@@/Meowio-tvos.ipa) |
+          | Windows 10/11 (64-bit) | [Meowio-windows-x64.exe](https://github.com/@@REPO@@/releases/download/@@TAG@@/Meowio-windows-x64.exe) |
 
           ## Installation
 
-          See the [installation guide](https://github.com/REPO#readme) for your device.
+          See the [installation guide](https://github.com/@@REPO@@#readme) for your device.
 
           iPhone, Apple TV, Mac and Windows downloads are uploaded separately after Android. While builds finish, some files may still be from the previous release.
 
           NOTES
           sed -i 's/^          //' notes.md
-          sed -i "s|REPO|${{ github.repository }}|g; s|TAG|$tag|g" notes.md
+          sed -i "s|@@REPO@@|${{ github.repository }}|g; s|@@TAG@@|$tag|g; s|@@VERSION@@|${tag#v}|g" notes.md
           gh release create "$tag" apks/*.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \

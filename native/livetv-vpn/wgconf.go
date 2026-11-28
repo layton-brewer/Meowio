@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // A WireGuard profile as the Live TV VPN needs it, read from the provider's .conf file. The
@@ -28,6 +30,8 @@ type wgProfile struct {
 var errWgFormat = errors.New("WireGuard configuration is invalid.")
 
 func parseWireGuard(text string) (*wgProfile, error) {
+	// Notepad and other Windows editors can save "UTF-8 with BOM"; TrimSpace does not remove it.
+	text = strings.TrimPrefix(text, "﻿")
 	profile := &wgProfile{mtu: 1280}
 	section := ""
 	peers := 0
@@ -145,7 +149,9 @@ func (p *wgProfile) validate(peers int) error {
 	if peers != 1 || p.endpoint == "" {
 		return errors.New("WireGuard profiles require exactly one remote VPN peer with an Endpoint.")
 	}
-	if _, _, err := net.SplitHostPort(p.endpoint); err != nil {
+	if _, port, err := net.SplitHostPort(p.endpoint); err != nil {
+		return errWgFormat
+	} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		return errWgFormat
 	}
 	if len(p.dns) == 0 {
@@ -197,6 +203,14 @@ func (p *wgProfile) validate(peers int) error {
 	if (!defaultV4 && !defaultV6) || (v4 && !defaultV4) || (v6 && !defaultV6) {
 		return errors.New("WireGuard profiles require default AllowedIPs routes for every configured IP family (0.0.0.0/0 for IPv4 and ::/0 for IPv6).")
 	}
+	// Apply the same limits the tunnel applies when it starts (at most 8 entries, no loopback,
+	// multicast, unspecified or zoned addresses), so a profile accepted here also connects.
+	if _, err := parseAddresses(p.plainAddresses()); err != nil {
+		return errWgFormat
+	}
+	if _, err := parseAddresses(p.dns); err != nil {
+		return errWgFormat
+	}
 	return nil
 }
 
@@ -210,14 +224,17 @@ func (p *wgProfile) uapi() (string, error) {
 	}
 	address := host
 	if _, err := netip.ParseAddr(host); err != nil {
-		ips, err := net.LookupIP(host)
+		// Bounded so a stalled system resolver fails here instead of hanging the helper.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		cancel()
 		if err != nil || len(ips) == 0 {
 			return "", errors.New("The WireGuard endpoint could not be found.")
 		}
-		chosen := ips[0]
+		chosen := ips[0].IP
 		for _, ip := range ips {
-			if ip.To4() != nil {
-				chosen = ip
+			if ip.IP.To4() != nil {
+				chosen = ip.IP
 				break
 			}
 		}

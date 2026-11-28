@@ -230,12 +230,16 @@ enum Debrid {
     private static func rdCached(_ hashes: [String], key: String) async -> (hits: Set<String>, checked: Set<String>)? {
         guard let bearer = try? await rdBearer(key),
               let (list, status) = try? await send(get("\(rd)/torrents?limit=1000", bearer: bearer)), status < 300 else { return nil }
-        let owned = Set((list as? [[String: Any]] ?? []).filter { ($0["status"] as? String) == "downloaded" }
+        let torrents = list as? [[String: Any]] ?? []
+        let owned = Set(torrents.filter { ($0["status"] as? String) == "downloaded" }
             .compactMap { ($0["hash"] as? String)?.lowercased() })
+        // Every torrent already in the account, whatever its state (queued, downloading...). Those are
+        // the user's: probing one re-selected its files and then deleted it.
+        let inAccount = Set(torrents.compactMap { ($0["hash"] as? String)?.lowercased() })
         var hits = Set(hashes.filter { owned.contains($0) })
         var checked = hits
         // Fixed budget per call keeps us far under Real-Debrid's 250 requests a minute.
-        let toProbe = Array(hashes.filter { !owned.contains($0) }.prefix(8))
+        let toProbe = Array(hashes.filter { !inAccount.contains($0) }.prefix(8))
         await withTaskGroup(of: (String, Bool?).self) { group in
             for h in toProbe { group.addTask { (h, await rdProbe(h, bearer: bearer)) } }
             for await (h, cached) in group {

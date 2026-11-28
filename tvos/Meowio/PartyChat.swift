@@ -52,10 +52,11 @@ struct PartyChatMessage: Identifiable, Equatable {
 }
 
 extension PartyRepository {
-    static let chatLimit = 500
+    /// Messages kept in memory; older ones drop off.
+    static let chatLimit = 200
 
     func applyChat(_ incoming: [PartyChatMessage], replaceOlder: Bool, notify: Bool) {
-        let result = PartyChatMessage.merge(current: chat, incoming: incoming, replaceOlder: replaceOlder, limit: 200)
+        let result = PartyChatMessage.merge(current: chat, incoming: incoming, replaceOlder: replaceOlder, limit: Self.chatLimit)
         chat = result.messages
         guard notify else { return }
         let others = result.added.filter { !$0.mine }
@@ -131,7 +132,8 @@ struct PartyChatView: View {
         List {
             Section {
                 if party.chat.isEmpty { Text("No messages yet. Say hi.").foregroundStyle(.secondary) }
-                ForEach(party.chat) { m in
+                // Keyed by `key`: pending and failed messages all have a nil server id.
+                ForEach(party.chat, id: \.key) { m in
                     VStack(alignment: m.mine ? .trailing : .leading, spacing: 4) {
                         Text(m.mine ? "You" : (m.name.isEmpty ? "Member" : m.name)).font(.caption).foregroundStyle(.secondary)
                         Text(m.body)

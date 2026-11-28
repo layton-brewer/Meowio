@@ -168,7 +168,11 @@ final class AccountStore: ObservableObject {
     }
 
     func signOut() {
-        if accessToken != nil { Task { _ = await call("/auth/v1/logout", body: [String: String]()) } }
+        // Sent with the session's own token, taken before it is cleared below; otherwise the request
+        // went out with the anonymous key and the session stayed valid on the server.
+        if let token = accessToken {
+            Task { _ = await send("/auth/v1/logout", body: [String: String](), method: "POST", authed: true, bearer: token) }
+        }
         accessToken = nil
         refreshToken = nil
         expiresAt = nil
@@ -216,7 +220,20 @@ final class AccountStore: ObservableObject {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
+    /// The refresh in progress. Refresh tokens rotate, so parallel calls near expiry must share one
+    /// refresh: a second refresh with the already used token is refused, and that signed the user out.
+    private var refreshTask: Task<Bool, Never>?
+
     private func refresh() async -> Bool {
+        if let running = refreshTask { return await running.value }
+        let task = Task { await performRefresh() }
+        refreshTask = task
+        let ok = await task.value
+        refreshTask = nil
+        return ok
+    }
+
+    private func performRefresh() async -> Bool {
         guard let refreshToken else { return false }
         let r = await call("/auth/v1/token?grant_type=refresh_token", body: ["refresh_token": refreshToken], authed: false)
         if r.status == 200, let obj = r.json as? [String: Any], obj["access_token"] != nil {
@@ -243,14 +260,14 @@ final class AccountStore: ObservableObject {
         return reply
     }
 
-    private func send(_ path: String, body: Any?, method: String, authed: Bool) async -> Reply {
+    private func send(_ path: String, body: Any?, method: String, authed: Bool, bearer: String? = nil) async -> Reply {
         guard let url = URL(string: Self.serverURL + path) else { return Reply(status: 0, json: nil) }
         var r = URLRequest(url: url)
         r.httpMethod = body == nil ? "GET" : method
         r.timeoutInterval = 20
         r.setValue(Self.anonKey, forHTTPHeaderField: "apikey")
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if authed { r.setValue("Bearer \(accessToken ?? Self.anonKey)", forHTTPHeaderField: "Authorization") }
+        if authed { r.setValue("Bearer \(bearer ?? accessToken ?? Self.anonKey)", forHTTPHeaderField: "Authorization") }
         if let body { r.httpBody = try? JSONSerialization.data(withJSONObject: body) }
         guard let result = try? await URLSession.shared.data(for: r) else { return Reply(status: 0, json: nil) }
         let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0

@@ -27,6 +27,12 @@ func TestParseWireGuardAccepts(t *testing.T) {
 	}
 }
 
+func TestParseWireGuardAcceptsByteOrderMark(t *testing.T) {
+	if _, err := parseWireGuard("﻿" + sample("")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestParseWireGuardRejects(t *testing.T) {
 	for name, text := range map[string]string{
 		"two peers":   sample("[Peer]\nPublicKey = " + sampleKey + "\nAllowedIPs = 0.0.0.0/0\nEndpoint = 1.2.3.4:1\n"),
@@ -36,6 +42,11 @@ func TestParseWireGuardRejects(t *testing.T) {
 		"bad key":     strings.Replace(sample(""), sampleKey, "nope", 1),
 		"no endpoint": strings.Replace(sample(""), "Endpoint = 203.0.113.5:51820\n", "", 1),
 		"garbage":     "hello",
+		"text port":   strings.Replace(sample(""), ":51820", ":wg", 1),
+		"zero port":   strings.Replace(sample(""), ":51820", ":0", 1),
+		"loopback":    strings.Replace(sample(""), "Address = 10.2.0.2/32", "Address = 127.0.0.1/32", 1),
+		"9 addresses": strings.Replace(sample(""), "Address = 10.2.0.2/32", "Address = "+strings.Repeat("10.2.0.2/32, ", 8)+"10.2.0.2/32", 1),
+		"9 dns":       strings.Replace(sample(""), "DNS = 10.2.0.1", "DNS = "+strings.Repeat("10.2.0.1, ", 8)+"10.2.0.1", 1),
 	} {
 		if _, err := parseWireGuard(text); err == nil {
 			t.Errorf("%s accepted", name)

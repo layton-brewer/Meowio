@@ -114,3 +114,6 @@
 
 -dontwarn java.beans.ConstructorProperties
 -dontwarn java.beans.Transient
+# Live TV VPN: the native engine looks up this class and its methods by name
+# (preparePlayback is only ever called from C), so R8 must not remove or rename them.
+-keep class com.meowio.livetv.LiveTvVpnNative { *; }

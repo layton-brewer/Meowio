@@ -1,5 +1,7 @@
 package com.nuvio.app.features.streams
 
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.features.addons.AddonRepository
@@ -30,6 +32,24 @@ import kotlinx.coroutines.launch
  * sources in the background never replaces or cancels the search for what the user is watching.
  */
 open class StreamSearch internal constructor() {
+    /**
+     * Local plugin scrapers are paused for everyone at once, so one search must not pause them while
+     * another (the screen's search and [DownloadStreamSearch]) still needs them: they pause only
+     * when no search wants them.
+     */
+    private fun setPluginSearchWanted(wanted: Boolean) {
+        val anyWanted = synchronized(pluginSearchLock) {
+            if (wanted) searchesWantingPlugins += this else searchesWantingPlugins -= this
+            searchesWantingPlugins.isNotEmpty()
+        }
+        PluginRepository.setLocalPluginSearchPaused(!anyWanted)
+    }
+
+    private companion object {
+        val pluginSearchLock = SynchronizedObject()
+        val searchesWantingPlugins = mutableSetOf<StreamSearch>()
+    }
+
     private val log = Logger.withTag("StreamsRepo")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _uiState = MutableStateFlow(StreamsUiState())
@@ -48,7 +68,7 @@ open class StreamSearch internal constructor() {
         "$type::$videoId::$season::$episode::$manualSelection"
 
     fun load(type: String, videoId: String, parentMetaId: String? = null, season: Int? = null, episode: Int? = null, manualSelection: Boolean = false) {
-        PluginRepository.setLocalPluginSearchPaused(false)
+        setPluginSearchWanted(true)
         load(
             type = type,
             videoId = videoId,
@@ -79,7 +99,7 @@ open class StreamSearch internal constructor() {
     }
 
     fun reload(type: String, videoId: String, parentMetaId: String? = null, season: Int? = null, episode: Int? = null, manualSelection: Boolean = false) {
-        PluginRepository.setLocalPluginSearchPaused(false)
+        setPluginSearchWanted(true)
         load(
             type = type,
             videoId = videoId,
@@ -616,7 +636,7 @@ open class StreamSearch internal constructor() {
     }
 
     fun cancelLoading() {
-        PluginRepository.setLocalPluginSearchPaused(true)
+        setPluginSearchWanted(false)
         activeJob?.cancel()
         activeJob = null
         _uiState.update { current ->
@@ -640,7 +660,7 @@ open class StreamSearch internal constructor() {
     }
 
     fun clear() {
-        PluginRepository.setLocalPluginSearchPaused(true)
+        setPluginSearchWanted(false)
         activeJob?.cancel()
         activeJob = null
         activeRequestKey = null

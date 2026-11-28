@@ -1061,7 +1061,13 @@ final class MPVPlayerViewController: UIViewController {
         deactivateAudioSession()
         guard let ctx = mpv else { return }
         mpv = nil  // nil first so event loop stops reading
-        mpv_terminate_destroy(ctx)
+        // No more wakeups, then destroy on the event queue: it is serial, so this waits for any
+        // event loop already running with its own copy of the handle (destroying the handle under it
+        // crashed inside libmpv). Event-loop blocks queued later see `mpv == nil` and return.
+        mpv_set_wakeup_callback(ctx, nil, nil)
+        eventQueue.sync {
+            mpv_terminate_destroy(ctx)
+        }
     }
 
     private func activateAudioSessionForPlayback() {

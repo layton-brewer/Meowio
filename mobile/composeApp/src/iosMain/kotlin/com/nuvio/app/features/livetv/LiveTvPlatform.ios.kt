@@ -21,6 +21,7 @@ import io.ktor.http.isSuccess
 import io.ktor.utils.io.readAvailable
 import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.free
+import platform.zlib.Z_BUF_ERROR
 import platform.zlib.Z_NO_FLUSH
 import platform.zlib.Z_STREAM_END
 import platform.zlib.Z_OK
@@ -140,6 +141,11 @@ private class GzipStream {
                     if (produced > 0) sink(buffer, produced)
                     if (status == Z_STREAM_END) {
                         ended = true
+                        return@usePinned
+                    }
+                    // No progress possible because this piece is used up (the previous round
+                    // filled the buffer exactly): not an error, the next piece continues.
+                    if (status == Z_BUF_ERROR && stream.avail_in.toInt() == 0) {
                         return@usePinned
                     }
                     if (status != Z_OK) {

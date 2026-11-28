@@ -150,15 +150,18 @@ class UpdateViewModel @Inject constructor(
                     }
                 }
                 .onFailure { error ->
+                    // Only "no eligible update" clears what is known. A failed check (rate limit,
+                    // offline) keeps an update that was already found or downloaded.
+                    val keepKnown = error !is NoEligibleUpdateException
                     _uiState.update {
                         it.copy(
                             isChecking = false,
-                            update = null,
-                            isUpdateAvailable = false,
+                            update = if (keepKnown) it.update else null,
+                            isUpdateAvailable = keepKnown && it.isUpdateAvailable,
                             isDownloading = false,
                             downloadProgress = null,
-                            downloadedApkPath = null,
-                            showBanner = it.installedUpdate != null,
+                            downloadedApkPath = if (keepKnown) it.downloadedApkPath else null,
+                            showBanner = (keepKnown && it.showBanner) || it.installedUpdate != null,
                             showUnknownSourcesDialog = false,
                             errorMessage = null,
                             feedbackMessage = if (showNoUpdateFeedback) {

@@ -720,7 +720,9 @@ private fun ExoPlayerSurface(
                 latestOnError.value(null)
                 return
             }
-            latestOnError.value(runBlocking { error.toDisplayMessage() })
+            // The message reads string resources; build it off the player callback instead of
+            // blocking the main thread for it.
+            coroutineScope.launch { latestOnError.value(error.toDisplayMessage()) }
         }
 
         val listener = object : Player.Listener {

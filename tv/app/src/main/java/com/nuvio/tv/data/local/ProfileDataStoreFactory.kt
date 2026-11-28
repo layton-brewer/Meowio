@@ -99,13 +99,16 @@ class ProfileDataStoreFactory @Inject constructor(
             // a fresh DataStore for the same path.
             scoped.job.cancel()
             scoped.job.join()
+            // The shadow copy would otherwise bring this profile's settings back on a later recovery.
+            deleteShadowCopy(key)
         }
     }
 
     suspend fun clearProfileScopedData() = withContext(Dispatchers.IO) {
         val cachedStores = synchronized(lock) { cache.toMap() }
-        cachedStores.values.forEach { scoped ->
+        cachedStores.forEach { (fileName, scoped) ->
             runCatching { scoped.store.edit { it.clear() } }
+            deleteShadowCopy(fileName)
         }
         deletedProfileIds.clear()
         corruptedFileNames.clear()
@@ -127,9 +130,15 @@ class ProfileDataStoreFactory @Inject constructor(
     }
 
     private fun isProfileScopedDataStoreFile(fileName: String): Boolean {
-        if (!fileName.endsWith(".preferences_pb")) return false
-        val dataStoreName = fileName.removeSuffix(".preferences_pb")
+        // Shadow copies (.preferences_pb.bak) belong to their store and go with it.
+        val baseName = fileName.removeSuffix(".bak")
+        if (!baseName.endsWith(".preferences_pb")) return false
+        val dataStoreName = baseName.removeSuffix(".preferences_pb")
         return dataStoreName !in retainedStandaloneDataStoreNames
+    }
+
+    private fun deleteShadowCopy(fileName: String) {
+        runCatching { File(File(context.filesDir, "datastore"), "$fileName.preferences_pb.bak").delete() }
     }
 
     private fun createAndCache(fileName: String): ScopedDataStore {
@@ -185,7 +194,10 @@ class ProfileDataStoreFactory @Inject constructor(
         val sourceFile = File(File(context.filesDir, "datastore"), "$fileName.preferences_pb")
         val backupFile = File(File(context.filesDir, "datastore"), "$fileName.preferences_pb.bak")
         try {
-            if (sourceFile.exists() && sourceFile.length() > 0) {
+            if (preferences == emptyPreferences() || !sourceFile.exists() || sourceFile.length() == 0L) {
+                // A cleared store must not keep its old backup: a later recovery would restore it.
+                backupFile.delete()
+            } else {
                 sourceFile.copyTo(backupFile, overwrite = true)
             }
         } catch (e: Exception) {
@@ -228,9 +240,12 @@ private class ShadowCopyDataStore(
     @Volatile
     private var shadowWritten = false
 
+    // One first-read shadow write per store, not one coroutine per access of [data].
+    private val firstReadShadowStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
     override val data: kotlinx.coroutines.flow.Flow<Preferences>
         get() = delegate.data.also {
-            if (!shadowWritten) {
+            if (!shadowWritten && firstReadShadowStarted.compareAndSet(false, true)) {
                 scope.launch(Dispatchers.IO) {
                     try {
                         val prefs = delegate.data.first()
