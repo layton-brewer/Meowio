@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.nuvio.app.core.sync.AppForegroundMonitor
 import com.nuvio.app.core.sync.AppVisibility
 import kotlinx.coroutines.flow.map
@@ -43,7 +44,8 @@ internal actual object DownloadsPlatformDownloader {
             AppForegroundMonitor.events().collectLatest { visibility ->
                 if (visibility != AppVisibility.Foreground) return@collectLatest
                 while (true) {
-                    runCatching { scheduler.keepQueueMoving() }
+                    // JobScheduler calls are binder IPC: keep them off the main thread.
+                    runCatching { withContext(Dispatchers.IO) { scheduler.keepQueueMoving() } }
                     delay(30_000L)
                 }
             }

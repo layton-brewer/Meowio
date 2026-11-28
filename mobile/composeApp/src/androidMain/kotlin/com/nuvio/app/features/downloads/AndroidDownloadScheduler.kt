@@ -249,13 +249,18 @@ internal class AndroidDownloadScheduler(val context: Context) {
     /** Transfers being downloaded right now (or claimed by a job that is about to start them). */
     private val running = ConcurrentHashMap<String, Progress>()
 
-    private fun hasOwnJob(transfer: AndroidDownloadTransfer): Boolean =
-        Build.VERSION.SDK_INT >= 34 && jobScheduler().getPendingJob(transfer.jobId) != null
+    /** Ids of the pending download jobs, read with one JobScheduler call instead of one per transfer. */
+    private fun pendingJobIds(): Set<Int> =
+        if (Build.VERSION.SDK_INT >= 34) jobScheduler().allPendingJobs.mapTo(HashSet()) { it.id } else emptySet()
 
     /** Queued downloads, oldest first: still to download, not running and without a job of their own. */
-    private fun queued(): List<AndroidDownloadTransfer> =
+    private fun queued(pendingJobIds: Set<Int> = pendingJobIds()): List<AndroidDownloadTransfer> =
         store.transfers.value.values
-            .filter { it.item.status == DownloadStatus.Downloading && !running.containsKey(it.item.fileName) && !hasOwnJob(it) }
+            .filter {
+                it.item.status == DownloadStatus.Downloading &&
+                    !running.containsKey(it.item.fileName) &&
+                    it.jobId !in pendingJobIds
+            }
             .sortedBy { it.item.createdAtEpochMs }
 
     fun hasQueued(): Boolean = queued().isNotEmpty()
@@ -266,6 +271,11 @@ internal class AndroidDownloadScheduler(val context: Context) {
         val next = queued().firstOrNull() ?: return null
         running[next.item.fileName] = Progress(next.item.downloadedBytes, SystemClock.elapsedRealtime())
         return next
+    }
+
+    /** Keeps a transfer marked as running while its job restarts it (after a network change). */
+    fun claim(fileName: String, bytes: Long) {
+        running[fileName] = Progress(bytes, SystemClock.elapsedRealtime())
     }
 
     fun release(fileName: String) {
@@ -295,7 +305,7 @@ internal class AndroidDownloadScheduler(val context: Context) {
         }
         var free = MAX_ACTIVE - pending.size
         if (free <= 0) return
-        for (transfer in queued()) {
+        for (transfer in queued(pending.mapTo(HashSet()) { it.id })) {
             if (free <= 0) break
             try {
                 if (scheduler.schedule(buildJob(transfer)) == JobScheduler.RESULT_SUCCESS) free--

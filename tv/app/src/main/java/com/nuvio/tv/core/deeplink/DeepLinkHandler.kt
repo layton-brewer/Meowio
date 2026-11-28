@@ -17,15 +17,14 @@ class DeepLinkHandler @Inject constructor(
     suspend fun installAddon(manifestUrl: String): DeepLinkInstallResult {
         return when (val result = addonRepository.fetchAddon(manifestUrl)) {
             is NetworkResult.Success -> {
-                if (result.data.isTrackingAddon) {
-                    trackingAddonConsentController.request(manifestUrl, result.data)
-                    return DeepLinkInstallResult.ConsentRequired
-                }
-                addonRepository.addAddon(manifestUrl)
-                val addonName = result.data.displayName.ifBlank { result.data.baseUrl }
-                DeepLinkInstallResult.Success(
-                    context.getString(R.string.addon_install_success, addonName)
+                // Any web page or app can fire a stremio:// link, so every install from a link is
+                // confirmed on the TV first; tracking add-ons get their fuller consent dialog.
+                trackingAddonConsentController.request(
+                    manifestUrl,
+                    result.data,
+                    isTracking = result.data.isTrackingAddon
                 )
+                DeepLinkInstallResult.ConsentRequired
             }
             is NetworkResult.Error -> DeepLinkInstallResult.Error(result.message)
             NetworkResult.Loading -> DeepLinkInstallResult.Error(context.getString(R.string.addon_error_invalid_url))

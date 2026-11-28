@@ -39,8 +39,18 @@ JNIEXPORT jlong JNICALL Java_com_meowio_livetv_LiveTvVpnNative_startNative(JNIEn
     pthread_mutex_lock(&playbackInit);
     if (playbackClass == NULL) {
         if ((*env)->GetJavaVM(env, &playbackVm) != JNI_OK) { pthread_mutex_unlock(&playbackInit); return 0; }
-        playbackClass = (*env)->NewGlobalRef(env, type);
-        playbackBarrier = (*env)->GetStaticMethodID(env, type, "preparePlayback", "(Ljava/lang/String;J)Z");
+        jmethodID barrier = (*env)->GetStaticMethodID(env, type, "preparePlayback", "(Ljava/lang/String;J)Z");
+        if (barrier == NULL || (*env)->ExceptionCheck(env)) {
+            // Cache nothing so a later start can try again, and never return with a pending
+            // exception: the caller would then throw NoSuchMethodError instead of seeing 0.
+            (*env)->ExceptionClear(env);
+            pthread_mutex_unlock(&playbackInit);
+            return 0;
+        }
+        jclass global = (jclass)(*env)->NewGlobalRef(env, type);
+        if (global == NULL) { pthread_mutex_unlock(&playbackInit); return 0; }
+        playbackBarrier = barrier;
+        playbackClass = global;
     }
     int ready = playbackClass != NULL && playbackBarrier != NULL;
     pthread_mutex_unlock(&playbackInit);

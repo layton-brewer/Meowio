@@ -155,3 +155,7 @@
 # Audio Sync speech recognition uses JNI to read configuration fields by name.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep interface com.k2fsa.sherpa.onnx.** { *; }
+
+# Live TV VPN: the native engine looks up this class and its methods by name
+# (preparePlayback is only ever called from C), so R8 must not remove or rename them.
+-keep class com.meowio.livetv.LiveTvVpnNative { *; }

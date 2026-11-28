@@ -68,11 +68,11 @@ final class MPVEngine: NSObject {
         loaded = false
         lastPosition = 0
         lastDuration = 0
-        if headers.isEmpty {
-            mpv_set_property_string(mpv, "http-header-fields", "")
-        } else {
-            let joined = headers.map { "\($0.key): \($0.value)" }.joined(separator: ",")
-            mpv_set_property_string(mpv, "http-header-fields", joined)
+        // Appended one by one: as a single comma-joined string, mpv splits the list at every comma,
+        // so a value such as "(KHTML, like Gecko)" in a User-Agent was cut into a broken header.
+        mpv_set_property_string(mpv, "http-header-fields", "")
+        for (key, value) in headers {
+            command(["change-list", "http-header-fields", "append", "\(key): \(value)"])
         }
         mpv_set_property_string(mpv, "http-proxy", proxy)
         mpv_set_property_string(mpv, "start", startAt > 0 ? String(format: "%.1f", startAt) : "none")
@@ -227,7 +227,11 @@ final class MPVEngine: NSObject {
         guard let m = mpv else { return }
         mpv = nil
         mpv_set_wakeup_callback(m, nil, nil)
-        mpv_terminate_destroy(m)
+        // Destroy on the (serial) event queue, so it waits for an event loop that may be inside
+        // mpv_wait_event on this handle right now; destroying it under that loop crashed.
+        queue.sync {
+            mpv_terminate_destroy(m)
+        }
     }
 
     private func setFlag(_ name: String, _ value: Bool) {

@@ -48,79 +48,83 @@ internal fun PlayerRuntimeController.releasePlayer(
     }
 
     isReleasingPlayer = true
-    com.nuvio.tv.core.recommendations.TvRecommendationManager.isPlaybackActive.value = false
-    if (flushPlaybackState) {
-        if (!keepTorrentStream) stopTorrentStream()
-        flushPlaybackSnapshotForSwitchOrExit()
-    }
+    // Always cleared, even if a step below throws; otherwise the controller stays "releasing" for good.
+    try {
+        com.nuvio.tv.core.recommendations.TvRecommendationManager.isPlaybackActive.value = false
+        if (flushPlaybackState) {
+            if (!keepTorrentStream) stopTorrentStream()
+            flushPlaybackSnapshotForSwitchOrExit()
+        }
 
-    notifyAudioSessionUpdate(false)
-    unregisterAudioDelayRouteCallback()
-    audioRouteChangeJob?.cancel()
-    audioRouteChangeJob = null
+        notifyAudioSessionUpdate(false)
+        unregisterAudioDelayRouteCallback()
+        audioRouteChangeJob?.cancel()
+        audioRouteChangeJob = null
 
-    releaseMediaSession()
-    progressJob?.cancel()
-    mpvTrackRefreshJob?.cancel()
-    mpvTrackRefreshJob = null
-    mpvTrackRefreshInProgress = false
-    hideControlsJob?.cancel()
-    watchProgressSaveJob?.cancel()
-    seekProgressSyncJob?.cancel()
-    seekSourceLogJob?.cancel()
-    seekSourceLogJob = null
-    frameRateProbeJob?.cancel()
-    cancelAfrPreflight()
-    hideStreamSourceIndicatorJob?.cancel()
-    hideStreamSourceIndicatorJob = null
-    _uiState.update { it.copy(showStreamSourceIndicator = false) }
-    hidePlayerEngineSwitchInfoJob?.cancel()
-    hideSubtitleDelayOverlayJob?.cancel()
-    subtitleAutoSyncLoadJob?.cancel()
-    cancelAutomaticSubtitleSync() // AutoSync hook
-    com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.release(this)
-    stopSidecarAddonSubtitle(clearView = true)
-    subtitleTimingRefreshJob?.cancel()
-    subtitleTimingRefreshJob = null
-    playbackPreparationJob?.cancel()
-    playbackPreparationJob = null
-    traktMappingJob?.cancel()
-    traktMappingJob = null
-    delayMpvResumeSeekUntilVideoTrack = false
-    mpvMediaLoadPrepared = false
-    nextEpisodeAutoPlayJob?.cancel()
-    nextEpisodeAutoPlayJob = null
-    cancelNextEpisodePreload()
-    debridResolveJob?.cancel()
-    debridResolveJob = null
-    stillWatchingPromptJob?.cancel()
-    stillWatchingPromptJob = null
-    errorRetryJob?.cancel()
-    errorRetryJob = null
-    stableProgressResetJob?.cancel()
-    stableProgressResetJob = null
-    mpvStableProgressResetJob?.cancel()
-    mpvStableProgressResetJob = null
-    releaseMpvPlayer()
-    _exoPlayer?.let { player ->
-        runCatching { player.playWhenReady = false }
-        runCatching { player.pause() }
-        runCatching { player.stop() }
-        runCatching { player.clearMediaItems() }
-        runCatching { player.clearVideoSurface() }
-        runCatching { player.releaseAssHandlerCompat() }
-        runCatching { player.release() }
+        releaseMediaSession()
+        progressJob?.cancel()
+        mpvTrackRefreshJob?.cancel()
+        mpvTrackRefreshJob = null
+        mpvTrackRefreshInProgress = false
+        hideControlsJob?.cancel()
+        watchProgressSaveJob?.cancel()
+        seekProgressSyncJob?.cancel()
+        seekSourceLogJob?.cancel()
+        seekSourceLogJob = null
+        frameRateProbeJob?.cancel()
+        cancelAfrPreflight()
+        hideStreamSourceIndicatorJob?.cancel()
+        hideStreamSourceIndicatorJob = null
+        _uiState.update { it.copy(showStreamSourceIndicator = false) }
+        hidePlayerEngineSwitchInfoJob?.cancel()
+        hideSubtitleDelayOverlayJob?.cancel()
+        subtitleAutoSyncLoadJob?.cancel()
+        cancelAutomaticSubtitleSync() // AutoSync hook
+        com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.release(this)
+        stopSidecarAddonSubtitle(clearView = true)
+        subtitleTimingRefreshJob?.cancel()
+        subtitleTimingRefreshJob = null
+        playbackPreparationJob?.cancel()
+        playbackPreparationJob = null
+        traktMappingJob?.cancel()
+        traktMappingJob = null
+        delayMpvResumeSeekUntilVideoTrack = false
+        mpvMediaLoadPrepared = false
+        nextEpisodeAutoPlayJob?.cancel()
+        nextEpisodeAutoPlayJob = null
+        cancelNextEpisodePreload()
+        debridResolveJob?.cancel()
+        debridResolveJob = null
+        stillWatchingPromptJob?.cancel()
+        stillWatchingPromptJob = null
+        errorRetryJob?.cancel()
+        errorRetryJob = null
+        stableProgressResetJob?.cancel()
+        stableProgressResetJob = null
+        mpvStableProgressResetJob?.cancel()
+        mpvStableProgressResetJob = null
+        releaseMpvPlayer()
+        _exoPlayer?.let { player ->
+            runCatching { player.playWhenReady = false }
+            runCatching { player.pause() }
+            runCatching { player.stop() }
+            runCatching { player.clearMediaItems() }
+            runCatching { player.clearVideoSurface() }
+            runCatching { player.releaseAssHandlerCompat() }
+            runCatching { player.release() }
+        }
+        _exoPlayer = null
+        activeAssVideoEffect = null
+        _loadControl = null
+        currentBitrateAwareLoadControl = null
+        currentParallelChunkOverheadMb = 0
+        ffmpegAudioRenderer = null
+        updateAudioControlAvailability()
+        playbackSpeedAwareAudioSink = null
+        resetPlaybackTimeline()
+    } finally {
+        isReleasingPlayer = false
     }
-    _exoPlayer = null
-    activeAssVideoEffect = null
-    _loadControl = null
-    currentBitrateAwareLoadControl = null
-    currentParallelChunkOverheadMb = 0
-    ffmpegAudioRenderer = null
-    updateAudioControlAvailability()
-    playbackSpeedAwareAudioSink = null
-    resetPlaybackTimeline()
-    isReleasingPlayer = false
 }
 
 internal fun PlayerRuntimeController.notifyAudioSessionUpdate(active: Boolean) {

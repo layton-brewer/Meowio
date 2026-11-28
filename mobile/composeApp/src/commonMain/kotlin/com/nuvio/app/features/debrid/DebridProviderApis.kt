@@ -346,7 +346,12 @@ private const val RD_POLL_ATTEMPTS = 5
 private const val RD_POLL_DELAY_MS = 1_000L
 private val RD_SETTLING_STATUSES = setOf("magnet_conversion", "waiting_files_selection", "queued")
 
-/** States of a torrent that was just added; any other state means it was already in the account. */
+/**
+ * States of a torrent that was just added; any other state means it was already in the account
+ * and it is left exactly as it is (never deleted or re-selected). A torrent Real-Debrid moves
+ * straight to another state may be left behind as junk, which is accepted: deleting the user's
+ * own torrents emptied the cloud library and broke downloads before.
+ */
 private val RD_NEW_TORRENT_STATUSES = setOf("magnet_conversion", "waiting_files_selection")
 
 private fun buildMagnetUri(resolve: StreamClientResolve): String? {

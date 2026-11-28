@@ -700,9 +700,40 @@ if (!String.prototype.replaceAll) {
 }
 
 // JavaScriptCore has no timers; plugins only use them for short waits, so run the callback next.
+// Timers get ids so they can be cleared. An interval runs a bounded number of times (no real clock
+// to wait on, so an endless one would spin): enough for plugins that poll until something is ready
+// and then clear it. Before, setInterval never called back and such plugins never finished.
 if (typeof globalThis.setTimeout === 'undefined') {
-    globalThis.setTimeout = function(fn) { var args = Array.prototype.slice.call(arguments, 2); Promise.resolve().then(function() { fn.apply(null, args); }); return 0; };
-    globalThis.clearTimeout = function() {};
-    globalThis.setInterval = function() { return 0; };
-    globalThis.clearInterval = function() {};
+    (function() {
+        var nextTimerId = 1;
+        var liveTimers = {};
+        var MAX_INTERVAL_TICKS = 50;
+        globalThis.setTimeout = function(fn) {
+            var args = Array.prototype.slice.call(arguments, 2);
+            var id = nextTimerId++;
+            liveTimers[id] = true;
+            Promise.resolve().then(function() {
+                if (!liveTimers[id]) return;
+                delete liveTimers[id];
+                if (typeof fn === 'function') fn.apply(null, args);
+            });
+            return id;
+        };
+        globalThis.clearTimeout = function(id) { delete liveTimers[id]; };
+        globalThis.setInterval = function(fn) {
+            var args = Array.prototype.slice.call(arguments, 2);
+            var id = nextTimerId++;
+            var ticks = 0;
+            liveTimers[id] = true;
+            function tick() {
+                if (!liveTimers[id]) return;
+                if (++ticks > MAX_INTERVAL_TICKS) { delete liveTimers[id]; return; }
+                if (typeof fn === 'function') fn.apply(null, args);
+                Promise.resolve().then(tick);
+            }
+            Promise.resolve().then(tick);
+            return id;
+        };
+        globalThis.clearInterval = globalThis.clearTimeout;
+    })();
 }

@@ -40,26 +40,30 @@ final class PluginRunner: @unchecked Sendable {
     static func run(code: String, scraperId: String, tmdbId: String, mediaType: String, season: Int?, episode: Int?,
                     timeout: Double = 25) async -> [Result] {
         let runner = PluginRunner()
-        return await withTaskGroup(of: [Result]?.self) { group in
-            group.addTask {
-                await withCheckedContinuation { cont in
-                    let thread = Thread {
-                        cont.resume(returning: runner.execute(code: code, scraperId: scraperId, tmdbId: tmdbId,
-                                                              mediaType: mediaType, season: season, episode: episode))
-                    }
-                    thread.stackSize = 4 << 20
-                    thread.qualityOfService = .utility
-                    thread.start()
-                }
+        // The script thread and a timer race to answer; whichever is first resumes the caller. A task
+        // group could not do this: it waits for every child, and the script thread cannot be
+        // interrupted, so a plugin stuck in a loop (or a promise that never settles) hung the lookup,
+        // and every later lookup for the same title, for good. A thread that never ends is abandoned.
+        return await withCheckedContinuation { (cont: CheckedContinuation<[Result], Never>) in
+            let answered = NSLock()
+            var done = false
+            let finish: ([Result]) -> Void = { results in
+                answered.lock()
+                let first = !done
+                done = true
+                answered.unlock()
+                guard first else { return }
+                runner.cancel()
+                cont.resume(returning: results)
             }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return nil
+            let thread = Thread {
+                finish(runner.execute(code: code, scraperId: scraperId, tmdbId: tmdbId,
+                                      mediaType: mediaType, season: season, episode: episode))
             }
-            let first = await group.next() ?? nil
-            runner.cancel()
-            group.cancelAll()
-            return first ?? []
+            thread.stackSize = 4 << 20
+            thread.qualityOfService = .utility
+            thread.start()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { finish([]) }
         }
     }
 
@@ -419,10 +423,13 @@ final class PluginStore: ObservableObject {
 
     /// Takes the account's repository list (Android's NUVIO_JS repositories) for this profile.
     func adopt(remote: [Repo]) async {
-        let urls = remote.compactMap { Self.manifestURL($0.url) }
-        guard urls != repos.map(\.url) || zip(remote, repos).contains(where: { $0.enabled != $1.enabled }) else { return }
+        // Each remote repo with its own manifest URL. Zipping `remote` with a list that had invalid
+        // URLs dropped gave every later repo the wrong name and on/off setting.
+        let pairs = remote.compactMap { r in Self.manifestURL(r.url).map { (r, $0) } }
+        let urls = pairs.map { $0.1 }
+        guard urls != repos.map(\.url) || zip(pairs, repos).contains(where: { $0.0.enabled != $1.enabled }) else { return }
         var next: [Repo] = []
-        for (r, url) in zip(remote, urls) {
+        for (r, url) in pairs {
             var repo = repos.first { $0.url == url } ?? Repo(url: url, name: r.name)
             repo.enabled = r.enabled
             if !scrapers.contains(where: { $0.repoURL == url }), let m = await Self.fetchManifest(url) {

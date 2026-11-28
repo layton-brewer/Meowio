@@ -36,15 +36,42 @@ final class UpdateChecker: ObservableObject {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let tag = json["tag_name"] as? String else {
-                state = .failed
+                await checkReleasePage()
                 return
             }
             if let page = json["html_url"] as? String { releaseURL = page }
             notes = Self.whatsNew(json["body"] as? String ?? "")
             state = Self.isNewer(tag, than: Self.currentVersion) ? .available(tag) : .upToDate
         } catch {
-            state = .failed
+            await checkReleasePage()
         }
+    }
+
+    /// The GitHub API allows 60 unauthenticated requests an hour per network, shared by every device at
+    /// home. When it refuses, the release page still redirects to the latest tag (as on the other apps).
+    private func checkReleasePage() async {
+        guard let url = URL(string: "https://github.com/layton-brewer/Meowio/releases/latest") else {
+            state = .failed
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.setValue("Meowio", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let final = response.url?.absoluteString,
+              let range = final.range(of: "/releases/tag/") else {
+            state = .failed
+            return
+        }
+        let tag = String(final[range.upperBound...]).components(separatedBy: CharacterSet(charactersIn: "?#")).first ?? ""
+        guard tag.hasPrefix("v"), !tag.contains("-") else {
+            state = .failed
+            return
+        }
+        releaseURL = final
+        notes = ""
+        state = Self.isNewer(tag, than: Self.currentVersion) ? .available(tag) : .upToDate
     }
 
     /// The release text before the download table, which is what changed in this version.

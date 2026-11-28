@@ -279,9 +279,6 @@ enum LiveTvDefaults {
         return sources
     }
 
-    /// True for a built-in source from a free streaming service (not Free-TV or iptv-org).
-    static func isService(_ url: String) -> Bool { url.hasPrefix(mjh) }
-
     /// iptv-org publishes no guide: it gets the country's epgshare01 guide, matched by id and name.
     static func extraGuideUrls(for source: LiveSource) -> [String] {
         guard source.url.hasPrefix(iptvOrgPrefix) else { return [] }

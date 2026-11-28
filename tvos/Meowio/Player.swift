@@ -140,7 +140,6 @@ final class PlaybackController: ObservableObject {
     var onPlayed: ((PlayRequest, StreamItem) -> Void)?
     /// Playback started, paused or stopped, with percent watched. Trakt scrobbling listens.
     var onScrobble: ((PlayRequest, String, Double) -> Void)?
-    var onClose: (() -> Void)?
 
     init(request: PlayRequest, settings: SettingsStore) {
         self.request = request
@@ -1031,7 +1030,9 @@ struct MPVPlayerLayer: View {
             @unknown default: break
             }
         }
-        .onExitCommand(perform: showMenu && interactive ? { showMenu = false; poke() } : nil)
+        // Menu closes the menu first, then hides the Up Next card; only then does it leave the player.
+        .onExitCommand(perform: showMenu && interactive ? { showMenu = false; poke() }
+            : controller.upNextVisible ? { controller.dismissUpNext(); poke() } : nil)
         .onAppear { poke() }
     }
 

@@ -6,6 +6,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.nuvio.app.core.diagnostics.SentryNetworkBreadcrumbInterceptor
 import com.nuvio.app.core.network.IPv4FirstDns
+import com.nuvio.app.core.network.LocalNetworkHosts
 import com.nuvio.app.core.network.NetworkErrorInterceptor
 import okhttp3.OkHttpClient
 import java.net.HttpURLConnection
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
@@ -44,11 +46,38 @@ internal object PlayerPlaybackNetworking {
         }
     }
 
-    private val playbackHttpClient: OkHttpClient by lazy {
+    /** Trust-all client, used only for self-signed servers on the user's own network. */
+    private val localTrustAllHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(IPv4FirstDns())
             .sslSocketFactory(sslContext.socketFactory, trustAllManager)
             .hostnameVerifier(playbackHostnameVerifier)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .addInterceptor(NetworkErrorInterceptor())
+            .addInterceptor(SentryNetworkBreadcrumbInterceptor())
+            .build()
+    }
+
+    private val playbackHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(IPv4FirstDns())
+            .addInterceptor { chain ->
+                // Certificates are checked normally. Only a host on the user's own network (a
+                // self-signed Plex/Jellyfin/WebDAV server) is retried without checks; a public host
+                // that fails them may be an interception attempt and must not get the request.
+                val request = chain.request()
+                try {
+                    chain.proceed(request)
+                } catch (e: SSLException) {
+                    if (!LocalNetworkHosts.isLocal(request.url.host)) throw e
+                    localTrustAllHttpClient.newCall(request).execute()
+                }
+            }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
@@ -84,7 +113,10 @@ internal object PlayerPlaybackNetworking {
             baseClient.newBuilder()
                 .addNetworkInterceptor { chain ->
                     val request = chain.request()
-                    if (request.header("Authorization") == null) {
+                    // OkHttp drops Authorization on a redirect to another host; never put it back
+                    // there, or a CDN or third party would receive the server token.
+                    val sameHost = request.url.host.equals(chain.call().request().url.host, ignoreCase = true)
+                    if (sameHost && request.header("Authorization") == null) {
                         chain.proceed(
                             request.newBuilder()
                                 .header("Authorization", authorization)
@@ -126,7 +158,7 @@ internal object PlayerPlaybackNetworking {
     ): HttpURLConnection {
         val mergedHeaders = withDefaultUserAgent(headers)
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            if (this is HttpsURLConnection) {
+            if (this is HttpsURLConnection && LocalNetworkHosts.isLocal(URL(url).host)) {
                 sslSocketFactory = sslContext.socketFactory
                 hostnameVerifier = playbackHostnameVerifier
             }

@@ -32,6 +32,17 @@ final class BackupServer: ObservableObject {
         l.newConnectionHandler = { [weak self] conn in
             Task { @MainActor in self?.handle(conn) }
         }
+        // For example the port is taken: say so instead of showing an address that never answers.
+        l.stateUpdateHandler = { [weak self] state in
+            guard case .failed = state else { return }
+            Task { @MainActor in
+                guard let self, self.listener === l else { return }
+                self.listener?.cancel()
+                self.listener = nil
+                self.address = nil
+                self.lastEvent = "Could not start the backup page."
+            }
+        }
         l.start(queue: queue)
         listener = l
         address = Self.localIPv4().map { "http://\($0):\(port)" }
@@ -134,8 +145,10 @@ final class BackupServer: ObservableObject {
             path = String(target.first ?? "/")
             if target.count == 2 {
                 for pair in target[1].split(separator: "&") {
-                    let kv = pair.split(separator: "=", maxSplits: 1)
-                    let key = String(kv[0]).removingPercentEncoding ?? String(kv[0])
+                    // "=" alone splits into nothing; indexing it would crash the app.
+                    let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                    guard let rawKey = kv.first, !rawKey.isEmpty else { continue }
+                    let key = String(rawKey).removingPercentEncoding ?? String(rawKey)
                     let value = kv.count == 2 ? (String(kv[1]).removingPercentEncoding ?? String(kv[1])) : ""
                     query[key] = value
                 }
@@ -149,6 +162,9 @@ final class BackupServer: ObservableObject {
                 headers[name] = value
                 if name == "content-length" { length = Int(value) ?? 0 }
             }
+            // A negative length would build an invalid range and crash; anything over the 4 MB the
+            // receiver accepts can never arrive. Both are answered as a request with no body.
+            if length < 0 || length > 4 * 1024 * 1024 { length = 0 }
             let bodyStart = headerEnd.upperBound
             guard data.count - bodyStart >= length else { return nil }
             body = data[bodyStart..<(bodyStart + length)]
@@ -189,10 +205,10 @@ final class BackupServer: ObservableObject {
     <div class="card"><h2>PIN</h2><p>Enter the PIN shown on your Apple TV.</p>
     <input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" style="font-size:22px;letter-spacing:.3em;padding:10px;width:9em"></div>
     <div class="card"><h2>Back up</h2><p>Saves your add-ons, playback settings, theme, pinned sources and Live TV source.
-    Your AI key is never included, and add-on links that contain your own settings (they often include a debrid key) are left out.</p>
+    Your AI key is never included. Add-on links that contain your own settings (they often include a debrid key) and Live TV logins are left out.</p>
     <button onclick="down(false)">Download backup</button>
-    <p class="warn">Need those add-on links too? Only use this if you keep the file somewhere private.</p>
-    <button onclick="down(true)">Download with private add-on links</button><div id="dmsg"></div></div>
+    <p class="warn">Need those add-on links and logins too? Only use this if you keep the file somewhere private.</p>
+    <button onclick="down(true)">Download with private links and logins</button><div id="dmsg"></div></div>
     <div class="card"><h2>Restore</h2><p>Choose a Meowio backup file. The Apple TV switches to its settings straight away.</p>
     <input type="file" id="file" accept=".json,application/json"><br><br><button onclick="up()">Restore to Apple TV</button>
     <div id="msg"></div></div>

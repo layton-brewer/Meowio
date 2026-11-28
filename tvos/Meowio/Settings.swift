@@ -371,11 +371,6 @@ final class SettingsStore: ObservableObject {
         return proxy.asUrl()
     }
 
-    func addLiveSource(_ source: LiveSource) {
-        if let i = liveSources.firstIndex(where: { $0.key == source.key }) { liveSources[i] = source }
-        else { liveSources.append(source) }
-    }
-
     func togglePinned(_ name: String) {
         if let i = pinnedSources.firstIndex(of: name) { pinnedSources.remove(at: i) } else { pinnedSources.append(name) }
     }
@@ -422,13 +417,22 @@ final class SettingsStore: ObservableObject {
         return !path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
     }
 
+    /// A Live TV source that carries a login: an Xtream account, or a playlist address with a user,
+    /// password or query (providers put the account in the query).
+    static func isPrivateLiveSource(_ source: LiveSource) -> Bool {
+        if !source.username.isEmpty || !source.password.isEmpty { return true }
+        guard let c = URLComponents(string: source.url.trimmingCharacters(in: .whitespaces)) else { return true }
+        return c.user != nil || c.password != nil || c.query != nil
+    }
+
     func exportBackup(includePrivateAddonLinks: Bool = false) -> String {
         let backedUpAddons = includePrivateAddonLinks ? addons : addons.filter { !Self.isPrivateAddonLink($0) }
         var b = Backup(addons: backedUpAddons, streamMode: streamMode, autoNext: autoNext, sameRelease: sameRelease,
                        preloadNext: preloadNext, failoverEnabled: failoverEnabled, maxSwitches: maxSwitches,
                        startupTimeout: startupTimeout, pinnedSources: pinnedSources, theme: theme,
                        liveSource: nil, liveTabVisible: liveTabVisible)
-        b.liveSources = liveSources
+        // Xtream logins and playlist addresses with a login in them are private, like add-on links.
+        b.liveSources = includePrivateAddonLinks ? liveSources : liveSources.filter { !Self.isPrivateLiveSource($0) }
         // The proxy address can hold a login, so only the on/off choice is backed up.
         b.liveVpnEnabled = liveVpnEnabled
         if !includePrivateAddonLinks { b.privateAddonLinksLeftOut = true }
@@ -464,7 +468,15 @@ final class SettingsStore: ObservableObject {
         startupTimeout = b.startupTimeout
         pinnedSources = b.pinnedSources
         theme = b.theme
-        if let list = b.liveSources { liveSources = list }
+        if let list = b.liveSources {
+            if b.privateAddonLinksLeftOut == true {
+                // A shareable backup left the private playlists out: keep this TV's own.
+                let kept = liveSources.filter { Self.isPrivateLiveSource($0) && !list.contains($0) }
+                liveSources = list + kept
+            } else {
+                liveSources = list
+            }
+        }
         else if let one = b.liveSource { liveSources = one.isEmpty ? [] : [one] }
         if let v = b.liveVpnEnabled { liveVpnEnabled = v }
         liveTabVisible = b.liveTabVisible

@@ -28,7 +28,8 @@ func iosTunnel(id int64) *httpTunnel {
 // meowioVpnCheck returns NULL when the WireGuard file can be used, otherwise the reason (free it).
 //
 //export meowioVpnCheck
-func meowioVpnCheck(config *C.char) *C.char {
+func meowioVpnCheck(config *C.char) (result *C.char) {
+	defer swallowPanic()
 	if _, err := parseWireGuard(C.GoString(config)); err != nil {
 		return C.CString(err.Error())
 	}
@@ -38,7 +39,8 @@ func meowioVpnCheck(config *C.char) *C.char {
 // meowioVpnStart starts the tunnel and returns a handle (0 on failure).
 //
 //export meowioVpnStart
-func meowioVpnStart(config *C.char, protectHTTPS C.int, token *C.char) C.longlong {
+func meowioVpnStart(config *C.char, protectHTTPS C.int, token *C.char) (result C.longlong) {
+	defer swallowPanic()
 	if len(C.GoString(token)) < 32 {
 		return 0
 	}
@@ -55,7 +57,8 @@ func meowioVpnStart(config *C.char, protectHTTPS C.int, token *C.char) C.longlon
 }
 
 //export meowioVpnPort
-func meowioVpnPort(id C.longlong) C.int {
+func meowioVpnPort(id C.longlong) (result C.int) {
+	defer swallowPanic()
 	if tunnel := iosTunnel(int64(id)); tunnel != nil {
 		return C.int(tunnel.port())
 	}
@@ -64,6 +67,7 @@ func meowioVpnPort(id C.longlong) C.int {
 
 //export meowioVpnStop
 func meowioVpnStop(id C.longlong) {
+	defer swallowPanic()
 	iosMu.Lock()
 	tunnel := iosTunnels[int64(id)]
 	delete(iosTunnels, int64(id))
@@ -74,7 +78,8 @@ func meowioVpnStop(id C.longlong) {
 }
 
 //export meowioVpnProbe
-func meowioVpnProbe(id C.longlong) C.int {
+func meowioVpnProbe(id C.longlong) (result C.int) {
+	defer swallowPanic()
 	if tunnel := iosTunnel(int64(id)); tunnel != nil && tunnel.probe() {
 		return 1
 	}

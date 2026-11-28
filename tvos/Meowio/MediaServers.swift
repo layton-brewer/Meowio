@@ -28,7 +28,6 @@ struct ServerConnection: Codable, Hashable, Identifiable {
     var silo: SiloCredential? = nil
 
     var isEmby: Bool { provider == "emby" }
-    var isMediaBrowser: Bool { provider == "jellyfin" || provider == "emby" }
     var providerTitle: String {
         switch provider {
         case "emby": return "Emby"

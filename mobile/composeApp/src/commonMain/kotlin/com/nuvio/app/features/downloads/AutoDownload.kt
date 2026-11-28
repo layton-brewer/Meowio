@@ -56,6 +56,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeMark
@@ -420,12 +421,22 @@ object AutoDownloader {
 
     /** Tries every waiting episode again every few minutes until it downloads or gives up after a day. */
     private suspend fun retryWaitingLoop() {
+        // Set once this loop has handed the "running" flag back under the lock; after that a new
+        // loop may already own it, so the finally block must not touch it.
+        var released = false
         try {
             while (true) {
                 delay(RETRY_INTERVAL_MS)
                 val batch = stateLock.withLock {
                     waiting.values.removeAll { it.since.elapsedNow().inWholeMilliseconds > MAX_WAIT_MS }
-                    waiting.values.toList()
+                    waiting.values.toList().also {
+                        // Cleared in the same lock as the empty check, so an episode added right
+                        // after it starts a new loop instead of seeing this one still "running".
+                        if (it.isEmpty()) {
+                            retryLoopRunning = false
+                            released = true
+                        }
+                    }
                 }
                 if (batch.isEmpty()) return
                 for (entry in batch) {
@@ -444,7 +455,7 @@ object AutoDownloader {
                 }
             }
         } finally {
-            stateLock.withLock { retryLoopRunning = false }
+            if (!released) withContext(NonCancellable) { stateLock.withLock { retryLoopRunning = false } }
         }
     }
 

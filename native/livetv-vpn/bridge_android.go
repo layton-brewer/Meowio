@@ -47,7 +47,8 @@ func nativeTunnel(id int64) *httpTunnel {
 }
 
 //export nuvioStart
-func nuvioStart(encoded *C.char) C.longlong {
+func nuvioStart(encoded *C.char) (result C.longlong) {
+	defer swallowPanic()
 	nativeMu.Lock()
 	defer nativeMu.Unlock()
 	if len(nativeTunnels) != 0 {
@@ -64,6 +65,7 @@ func nuvioStart(encoded *C.char) C.longlong {
 
 //export nuvioStop
 func nuvioStop(id C.longlong) {
+	defer swallowPanic()
 	nativeMu.Lock()
 	tunnel := nativeTunnels[int64(id)]
 	delete(nativeTunnels, int64(id))
@@ -74,7 +76,8 @@ func nuvioStop(id C.longlong) {
 }
 
 //export nuvioPort
-func nuvioPort(id C.longlong) C.int {
+func nuvioPort(id C.longlong) (result C.int) {
+	defer swallowPanic()
 	tunnel := nativeTunnel(int64(id))
 	if tunnel == nil {
 		return 0
@@ -83,7 +86,8 @@ func nuvioPort(id C.longlong) C.int {
 }
 
 //export nuvioConfigure
-func nuvioConfigure(id C.longlong, encoded *C.char) C.int {
+func nuvioConfigure(id C.longlong, encoded *C.char) (result C.int) {
+	defer swallowPanic()
 	tunnel := nativeTunnel(int64(id))
 	if tunnel == nil {
 		return 0
@@ -97,6 +101,7 @@ func nuvioConfigure(id C.longlong, encoded *C.char) C.int {
 
 //export nuvioStats
 func nuvioStats(id C.longlong, output *C.longlong) {
+	defer swallowPanic()
 	values := (*[3]C.longlong)(unsafe.Pointer(output))
 	*values = [3]C.longlong{}
 	if tunnel := nativeTunnel(int64(id)); tunnel != nil {
@@ -106,7 +111,8 @@ func nuvioStats(id C.longlong, output *C.longlong) {
 }
 
 //export nuvioProbe
-func nuvioProbe(id C.longlong) C.int {
+func nuvioProbe(id C.longlong) (result C.int) {
+	defer swallowPanic()
 	tunnel := nativeTunnel(int64(id))
 	if tunnel != nil && tunnel.probe() {
 		return 1
@@ -115,7 +121,8 @@ func nuvioProbe(id C.longlong) C.int {
 }
 
 //export nuvioEgress
-func nuvioEgress(id C.longlong) *C.char {
+func nuvioEgress(id C.longlong) (result *C.char) {
+	defer swallowPanic()
 	if tunnel := nativeTunnel(int64(id)); tunnel != nil {
 		if address := tunnel.egress(); address != "" {
 			return C.CString(address)
