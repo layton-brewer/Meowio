@@ -20,6 +20,10 @@ class AddonConfigServer(
     port: Int = 8080
 ) : NanoHTTPD(port) {
 
+    /** The PIN the TV shows next to the QR code; every /api/ call must carry it. */
+    val pinGuard = LocalServerPinGuard()
+
+
     private val gson = Gson()
     private val pendingChanges = ConcurrentHashMap<String, PendingAddonChange>()
 
@@ -32,6 +36,7 @@ class AddonConfigServer(
     }
 
     override fun serve(session: IHTTPSession): Response {
+        pinGuard.refusal(session)?.let { return it }
         val uri = session.uri
         val method = session.method
 
@@ -55,7 +60,7 @@ class AddonConfigServer(
         return newFixedLengthResponse(
             Response.Status.OK,
             "text/html; charset=utf-8",
-            AddonWebPage.getHtml(context, webConfigMode)
+            pinGuard.injectInto(context, AddonWebPage.getHtml(context, webConfigMode))
         )
     }
 

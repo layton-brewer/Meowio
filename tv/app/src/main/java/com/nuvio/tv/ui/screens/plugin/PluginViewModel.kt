@@ -299,13 +299,14 @@ class PluginViewModel @Inject constructor(
         }
 
         val url = "http://$ip:${activeServer.listeningPort}"
-        val qrBitmap = QrCodeGenerator.generate(url, 512)
+        val qrBitmap = QrCodeGenerator.generate(activeServer.pinGuard.qrUrl(url), 512)
 
         _uiState.update {
             it.copy(
                 isQrModeActive = true,
                 qrCodeBitmap = qrBitmap,
                 serverUrl = url,
+                serverPin = activeServer.pinGuard.pin,
                 errorMessage = null
             )
         }
@@ -317,7 +318,7 @@ class PluginViewModel @Inject constructor(
             it.copy(
                 isQrModeActive = false,
                 qrCodeBitmap = null,
-                serverUrl = null,
+                serverUrl = null, serverPin = null,
                 pendingRepoChange = null
             )
         }
@@ -378,7 +379,7 @@ class PluginViewModel @Inject constructor(
                 it.copy(
                     isQrModeActive = false,
                     qrCodeBitmap = null,
-                    serverUrl = null
+                    serverUrl = null, serverPin = null
                 )
             }
         }

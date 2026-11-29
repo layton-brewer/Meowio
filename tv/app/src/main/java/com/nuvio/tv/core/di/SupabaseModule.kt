@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.di
 
+import android.content.Context
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.auth.TransientAuthRefreshException
 import com.nuvio.tv.core.auth.shouldRetryAuthRefreshResponse
@@ -10,11 +11,13 @@ import com.nuvio.tv.core.network.backendRetryDelayMillis
 import com.nuvio.tv.core.network.isRetryableBackendResponse
 import com.nuvio.tv.core.network.isSafeBackendRetryRequest
 import com.nuvio.tv.core.network.realtimeUrl
+import com.nuvio.tv.core.security.KeystoreSessionManager
 import com.nuvio.tv.data.local.ServerConfigurationStore
 import com.nuvio.tv.domain.model.ServerConfiguration
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.annotations.SupabaseInternal
@@ -55,6 +58,7 @@ object SupabaseModule {
     @Singleton
     @OptIn(SupabaseInternal::class)
     fun provideSupabaseClient(
+        @ApplicationContext context: Context,
         serverConfiguration: ServerConfiguration
     ): SupabaseClient = runBlocking(Dispatchers.IO) {
         val userAgent = "NuvioTV/${BuildConfig.VERSION_NAME.ifBlank { "dev" }}"
@@ -111,6 +115,8 @@ object SupabaseModule {
                 }
             }
             install(Auth) {
+                // The account session is kept encrypted with a Keystore key.
+                sessionManager = KeystoreSessionManager(context)
                 alwaysAutoRefresh = true
                 autoLoadFromStorage = true
                 autoSaveToStorage = true

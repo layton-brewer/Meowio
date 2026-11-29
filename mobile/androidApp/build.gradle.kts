@@ -87,6 +87,8 @@ android {
         }
         create("playstore") {
             dimension = "distribution"
+            // Meowio's own Play Store package name (permanent once the first build is uploaded).
+            applicationId = "com.meowio.app.play"
         }
     }
 
@@ -180,7 +182,8 @@ android {
 
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.applicationId.set("com.meowio.app")
+        val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
+        variant.applicationId.set(if (isPlaystore) "com.meowio.app.play.debug" else "com.meowio.app")
     }
 }
 

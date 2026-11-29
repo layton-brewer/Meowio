@@ -452,13 +452,14 @@ class AddonManagerViewModel @Inject constructor(
         }
 
         val url = "http://$ip:${activeServer.listeningPort}"
-        val qrBitmap = QrCodeGenerator.generate(url, 512)
+        val qrBitmap = QrCodeGenerator.generate(activeServer.pinGuard.qrUrl(url), 512)
 
         _uiState.update {
             it.copy(
                 isQrModeActive = true,
                 qrCodeBitmap = qrBitmap,
                 serverUrl = url,
+                serverPin = activeServer.pinGuard.pin,
                 error = null
             )
         }
@@ -470,7 +471,7 @@ class AddonManagerViewModel @Inject constructor(
             it.copy(
                 isQrModeActive = false,
                 qrCodeBitmap = null,
-                serverUrl = null,
+                serverUrl = null, serverPin = null,
                 pendingChange = null
             )
         }
@@ -763,7 +764,7 @@ class AddonManagerViewModel @Inject constructor(
                 it.copy(
                     isQrModeActive = false,
                     qrCodeBitmap = null,
-                    serverUrl = null
+                    serverUrl = null, serverPin = null
                 )
             }
         }

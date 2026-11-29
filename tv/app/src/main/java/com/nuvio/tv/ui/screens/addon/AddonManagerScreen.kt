@@ -775,6 +775,7 @@ fun AddonManagerScreen(
                 QrCodeOverlay(
                     qrBitmap = uiState.qrCodeBitmap,
                     serverUrl = uiState.serverUrl,
+                    pin = uiState.serverPin,
                     instruction = qrInstruction,
                     onClose = viewModel::stopQrMode,
                     hasPendingChange = uiState.pendingChange != null
@@ -1176,6 +1177,7 @@ internal fun QrCodeOverlay(
     onClose: () -> Unit,
     hasPendingChange: Boolean = false,
     qrSize: Dp = 220.dp,
+    pin: String? = null,
     modifier: Modifier = Modifier
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -1222,6 +1224,16 @@ internal fun QrCodeOverlay(
                     text = serverUrl,
                     style = MaterialTheme.typography.bodySmall,
                     color = NuvioTheme.colors.TextTertiary,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            if (pin != null) {
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+                Text(
+                    text = stringResource(R.string.web_server_pin, pin),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = NuvioTheme.colors.TextPrimary,
                     textAlign = TextAlign.Center
                 )
             }

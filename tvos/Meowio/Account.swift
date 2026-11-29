@@ -32,8 +32,8 @@ final class AccountStore: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
-        accessToken = d.string(forKey: "accountAccess")
-        refreshToken = d.string(forKey: "accountRefresh")
+        accessToken = d.secret(forKey: "accountAccess")
+        refreshToken = d.secret(forKey: "accountRefresh")
         if let t = d.object(forKey: "accountExpires") as? Double { expiresAt = Date(timeIntervalSince1970: t) }
         userId = d.string(forKey: "accountUser")
         email = d.string(forKey: "accountEmail")
@@ -205,8 +205,8 @@ final class AccountStore: ObservableObject {
             }
         }
         let d = UserDefaults.standard
-        d.set(accessToken, forKey: "accountAccess")
-        d.set(refreshToken, forKey: "accountRefresh")
+        d.setSecret(accessToken, forKey: "accountAccess")
+        d.setSecret(refreshToken, forKey: "accountRefresh")
         d.set(expiresAt?.timeIntervalSince1970, forKey: "accountExpires")
         d.set(userId, forKey: "accountUser")
     }

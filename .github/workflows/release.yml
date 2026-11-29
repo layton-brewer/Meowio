@@ -298,13 +298,10 @@ jobs:
           cat > notes.md <<'NOTES'
           ## What's new in @@VERSION@@
 
-          - Phone downloads keep going when the connection changes (Wi-Fi to mobile data and back). The download carries on over the new network from where it was, instead of failing after a few retries.
-          - Stopping a download from Android's own controls now pauses it, including a queued download that was running at the time, so it doesn't start again by itself.
-          - Live TV VPN starts again on the Android TV app, and a WireGuard file saved with a byte-order mark imports. VPN errors no longer close the app.
-          - Add-ons opened from a stremio:// link ask before installing on the TV.
-          - Add-on and playback connections check certificates. Servers on your own network (LAN addresses, .local names, Tailscale) still work with self-signed certificates.
-          - Apple TV and iPhone backup server, plugin and player fixes, and the Apple TV Real-Debrid check never touches torrents already in your account.
-          - Desktop settings are saved safely, so a crash while saving can't wipe them.
+          - Your sign-ins and keys are now stored encrypted on every app: the Meowio account, Trakt, debrid, MDBList and TMDB keys use the Android Keystore on Android phones and TVs, and the Apple Keychain on iPhone, iPad and Apple TV. Updating keeps you signed in.
+          - Android TV: the phone setup pages (add-ons, plugin repositories, stream badges, custom posters, debrid formatting, subtitle fonts) now need the PIN shown on the TV. Scanning the QR code fills it in for you; typing the address asks for it. Other devices on your network can no longer change your TV's setup.
+          - Android TV: debug settings and the supporter preview are hidden in the shipped app.
+          - A Google Play version of the Android TV and phone apps can now be built. It leaves out peer-to-peer streaming, plugins and the in-app updater. The downloads on this page are unchanged and keep every feature.
 
           ## Download
 

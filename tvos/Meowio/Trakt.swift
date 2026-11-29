@@ -28,8 +28,8 @@ final class TraktStore: ObservableObject {
     static let api = "https://api.trakt.tv"
 
     init() {
-        accessToken = store.string(forKey: "traktAccess")
-        refreshToken = store.string(forKey: "traktRefresh")
+        accessToken = store.secret(forKey: "traktAccess")
+        refreshToken = store.secret(forKey: "traktRefresh")
         if let t = store.object(forKey: "traktExpires") as? Double { expiresAt = Date(timeIntervalSince1970: t) }
         username = store.string(forKey: "traktUser")
     }
@@ -125,8 +125,8 @@ final class TraktStore: ObservableObject {
         refreshToken = obj["refresh_token"] as? String ?? refreshToken
         let created = obj["created_at"] as? Double ?? Date().timeIntervalSince1970
         expiresAt = Date(timeIntervalSince1970: created + (obj["expires_in"] as? Double ?? 7_776_000))
-        store.set(accessToken, forKey: "traktAccess")
-        store.set(refreshToken, forKey: "traktRefresh")
+        store.setSecret(accessToken, forKey: "traktAccess")
+        store.setSecret(refreshToken, forKey: "traktRefresh")
         store.set(expiresAt?.timeIntervalSince1970, forKey: "traktExpires")
     }
 

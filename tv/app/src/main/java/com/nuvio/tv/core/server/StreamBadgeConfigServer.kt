@@ -26,6 +26,10 @@ class StreamBadgeConfigServer(
     private val logoProvider: (() -> ByteArray?)? = null,
     port: Int = 8091
 ) : NanoHTTPD(port) {
+
+    /** The PIN the TV shows next to the QR code; every /api/ call must carry it. */
+    val pinGuard = LocalServerPinGuard()
+
     private val gson = Gson()
     private val settingsMapType = object : TypeToken<Map<String, Any?>>() {}.type
     @OptIn(ExperimentalSerializationApi::class)
@@ -35,6 +39,7 @@ class StreamBadgeConfigServer(
     }
 
     override fun serve(session: IHTTPSession): Response {
+        pinGuard.refusal(session)?.let { return it }
         return when {
             session.method == Method.GET && session.uri == "/" -> serveWebPage()
             session.method == Method.GET && session.uri == "/logo.png" -> serveLogo()
@@ -51,7 +56,7 @@ class StreamBadgeConfigServer(
         newFixedLengthResponse(
             Response.Status.OK,
             "text/html; charset=utf-8",
-            StreamBadgeWebPage.html(context)
+            pinGuard.injectInto(context, StreamBadgeWebPage.html(context))
         )
 
     private fun serveLogo(): Response {

@@ -16,10 +16,15 @@ class DebridFormatterConfigServer(
     private val logoProvider: (() -> ByteArray?)? = null,
     port: Int = 8090
 ) : NanoHTTPD(port) {
+
+    /** The PIN the TV shows next to the QR code; every /api/ call must carry it. */
+    val pinGuard = LocalServerPinGuard()
+
     private val gson = Gson()
     private val settingsMapType = object : TypeToken<Map<String, Any?>>() {}.type
 
     override fun serve(session: IHTTPSession): Response {
+        pinGuard.refusal(session)?.let { return it }
         return when {
             session.method == Method.GET && session.uri == "/" -> serveWebPage()
             session.method == Method.GET && session.uri == "/logo.png" -> serveLogo()
@@ -33,7 +38,7 @@ class DebridFormatterConfigServer(
         return newFixedLengthResponse(
             Response.Status.OK,
             "text/html; charset=utf-8",
-            DebridFormatterWebPage.html(context)
+            pinGuard.injectInto(context, DebridFormatterWebPage.html(context))
         )
     }
 

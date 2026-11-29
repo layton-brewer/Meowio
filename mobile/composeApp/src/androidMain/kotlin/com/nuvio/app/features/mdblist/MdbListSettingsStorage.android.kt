@@ -1,5 +1,7 @@
 package com.nuvio.app.features.mdblist
 
+import com.nuvio.app.core.security.readSecret
+import com.nuvio.app.core.security.SecretCipher
 import android.content.Context
 import android.content.SharedPreferences
 import com.nuvio.app.core.sync.decodeSyncBoolean
@@ -50,13 +52,17 @@ actual object MdbListSettingsStorage {
         saveBoolean(enabledKey, enabled)
     }
 
-    actual fun loadApiKey(): String? =
-        preferences?.getString(ProfileScopedKey.of(apiKey), null)
+    actual fun loadApiKey(): String? {
+        val key = ProfileScopedKey.of(apiKey)
+        return readSecret(preferences?.getString(key, null)) { sealed ->
+            preferences?.edit()?.putString(key, sealed)?.apply()
+        }
+    }
 
     actual fun saveApiKey(apiKey: String) {
         preferences
             ?.edit()
-            ?.putString(ProfileScopedKey.of(this.apiKey), apiKey)
+            ?.putString(ProfileScopedKey.of(this.apiKey), SecretCipher.seal(apiKey))
             ?.apply()
     }
 

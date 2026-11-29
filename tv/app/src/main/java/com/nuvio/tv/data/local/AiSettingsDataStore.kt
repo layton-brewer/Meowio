@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.local
 
+import com.nuvio.tv.core.security.SecretCipher
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.nuvio.tv.core.profile.ProfileManager
@@ -23,7 +24,7 @@ class AiSettingsDataStore @Inject constructor(
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val apiKey: Flow<String> = profileManager.activeProfileId.flatMapLatest { profileId ->
-        factory.get(profileId, FEATURE).data.map { it[apiKeyKey].orEmpty() }
+        factory.get(profileId, FEATURE).data.map { SecretCipher.open(it[apiKeyKey]).orEmpty() }
     }
 
     suspend fun currentApiKey(): String = apiKey.first()
@@ -31,7 +32,7 @@ class AiSettingsDataStore @Inject constructor(
     suspend fun setApiKey(value: String) {
         factory.get(profileManager.activeProfileId.value, FEATURE).edit { prefs ->
             val trimmed = value.trim()
-            if (trimmed.isEmpty()) prefs.remove(apiKeyKey) else prefs[apiKeyKey] = trimmed
+            if (trimmed.isEmpty()) prefs.remove(apiKeyKey) else prefs[apiKeyKey] = SecretCipher.seal(trimmed)
         }
     }
 

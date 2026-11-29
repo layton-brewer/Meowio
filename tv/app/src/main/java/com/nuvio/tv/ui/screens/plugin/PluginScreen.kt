@@ -343,6 +343,7 @@ fun PluginScreenContent(
             QrCodeOverlay(
                 qrBitmap = uiState.qrCodeBitmap,
                 serverUrl = uiState.serverUrl,
+                pin = uiState.serverPin,
                 onClose = { viewModel.onEvent(PluginUiEvent.StopQrMode) },
                 hasPendingChange = uiState.pendingRepoChange != null
             )
@@ -759,7 +760,8 @@ private fun QrCodeOverlay(
     qrBitmap: Bitmap?,
     serverUrl: String?,
     onClose: () -> Unit,
-    hasPendingChange: Boolean = false
+    hasPendingChange: Boolean = false,
+    pin: String? = null
 ) {
     val focusRequester = remember { FocusRequester() }
 
@@ -805,6 +807,16 @@ private fun QrCodeOverlay(
                     text = serverUrl,
                     style = MaterialTheme.typography.bodySmall,
                     color = NuvioTheme.colors.TextTertiary,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            if (pin != null) {
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+                Text(
+                    text = stringResource(R.string.web_server_pin, pin),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = NuvioTheme.colors.TextPrimary,
                     textAlign = TextAlign.Center
                 )
             }

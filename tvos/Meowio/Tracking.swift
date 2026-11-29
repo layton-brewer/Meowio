@@ -87,7 +87,7 @@ final class SimklStore: ObservableObject {
     static let api = "https://api.simkl.com"
 
     init() {
-        accessToken = store.string(forKey: "simklAccess")
+        accessToken = store.secret(forKey: "simklAccess")
         username = store.string(forKey: "simklUser")
     }
 
@@ -132,7 +132,7 @@ final class SimklStore: ObservableObject {
             if let obj = await TrackingHTTP.send(url).json as? [String: Any],
                let token = obj["access_token"] as? String, !token.isEmpty {
                 accessToken = token
-                store.set(token, forKey: "simklAccess")
+                store.setSecret(token, forKey: "simklAccess")
                 pending = nil
                 await loadUser()
                 await sync()
@@ -339,9 +339,9 @@ final class MDBListStore: ObservableObject {
     static var configured: Bool { !clientId.isEmpty }
 
     init() {
-        apiKey = store.string(forKey: "mdblistKey")
-        accessToken = store.string(forKey: "mdblistAccess")
-        refreshToken = store.string(forKey: "mdblistRefresh")
+        apiKey = store.secret(forKey: "mdblistKey")
+        accessToken = store.secret(forKey: "mdblistAccess")
+        refreshToken = store.secret(forKey: "mdblistRefresh")
         if let t = store.object(forKey: "mdblistExpires") as? Double { expiresAt = Date(timeIntervalSince1970: t) }
         username = store.string(forKey: "mdblistUser")
     }
@@ -404,7 +404,7 @@ final class MDBListStore: ObservableObject {
     func useAccountKey(_ key: String) async {
         guard accessToken == nil, !key.isEmpty, key != apiKey, key != store.string(forKey: "mdblistDeclinedKey") else { return }
         apiKey = key
-        store.set(key, forKey: "mdblistKey")
+        store.setSecret(key, forKey: "mdblistKey")
         await loadUser()
     }
 
@@ -427,8 +427,8 @@ final class MDBListStore: ObservableObject {
         accessToken = obj["access_token"] as? String
         refreshToken = obj["refresh_token"] as? String ?? refreshToken
         expiresAt = Date().addingTimeInterval(obj["expires_in"] as? Double ?? 3600)
-        store.set(accessToken, forKey: "mdblistAccess")
-        store.set(refreshToken, forKey: "mdblistRefresh")
+        store.setSecret(accessToken, forKey: "mdblistAccess")
+        store.setSecret(refreshToken, forKey: "mdblistRefresh")
         store.set(expiresAt?.timeIntervalSince1970, forKey: "mdblistExpires")
     }
 

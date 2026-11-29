@@ -1,5 +1,7 @@
 package com.nuvio.app.features.debrid
 
+import com.nuvio.app.core.security.readSecret
+import com.nuvio.app.core.security.SecretCipher
 import android.content.Context
 import android.content.SharedPreferences
 import com.nuvio.app.core.storage.ProfileScopedKey
@@ -72,11 +74,13 @@ actual object DebridSettingsStorage {
         saveString(preferredResolverProviderIdKey, providerId)
     }
 
-    actual fun loadProviderApiKey(providerId: String): String? =
-        loadString(providerApiKeyKey(providerId))
+    actual fun loadProviderApiKey(providerId: String): String? {
+        val key = providerApiKeyKey(providerId)
+        return readSecret(loadString(key)) { sealed -> saveString(key, sealed) }
+    }
 
     actual fun saveProviderApiKey(providerId: String, apiKey: String) {
-        saveString(providerApiKeyKey(providerId), apiKey)
+        saveString(providerApiKeyKey(providerId), SecretCipher.seal(apiKey))
     }
 
     actual fun loadTorboxApiKey(): String? = loadProviderApiKey(DebridProviders.TORBOX_ID)

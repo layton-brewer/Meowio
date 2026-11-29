@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.local
 
+import com.nuvio.tv.core.security.SecretCipher
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -75,8 +76,8 @@ class TraktAuthDataStore @Inject constructor(
     val state: Flow<TraktAuthState> = profileManager.activeProfileId.flatMapLatest { profileId ->
         store(profileId).data.map { preferences ->
             TraktAuthState(
-                accessToken = preferences[accessTokenKey],
-                refreshToken = preferences[refreshTokenKey],
+                accessToken = SecretCipher.open(preferences[accessTokenKey]),
+                refreshToken = SecretCipher.open(preferences[refreshTokenKey]),
                 tokenType = preferences[tokenTypeKey],
                 createdAt = preferences[createdAtKey],
                 expiresIn = preferences[expiresInKey]?.let(::normalizeTraktTokenLifetimeSeconds),
@@ -102,8 +103,8 @@ class TraktAuthDataStore @Inject constructor(
     suspend fun getCurrentState(profileId: Int): TraktAuthState {
         val prefs = store(profileId).data.first()
         return TraktAuthState(
-            accessToken = prefs[accessTokenKey],
-            refreshToken = prefs[refreshTokenKey],
+            accessToken = SecretCipher.open(prefs[accessTokenKey]),
+            refreshToken = SecretCipher.open(prefs[refreshTokenKey]),
             tokenType = prefs[tokenTypeKey],
             createdAt = prefs[createdAtKey],
             expiresIn = prefs[expiresInKey]?.let(::normalizeTraktTokenLifetimeSeconds),
@@ -119,8 +120,8 @@ class TraktAuthDataStore @Inject constructor(
 
     suspend fun saveToken(token: TraktTokenResponseDto) {
         store().edit { preferences ->
-            preferences[accessTokenKey] = token.accessToken
-            preferences[refreshTokenKey] = token.refreshToken
+            preferences[accessTokenKey] = SecretCipher.seal(token.accessToken)
+            preferences[refreshTokenKey] = SecretCipher.seal(token.refreshToken)
             preferences[tokenTypeKey] = token.tokenType
             preferences[createdAtKey] = token.createdAt
             preferences[expiresInKey] = normalizeTraktTokenLifetimeSeconds(token.expiresIn)

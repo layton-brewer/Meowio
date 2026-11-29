@@ -203,16 +203,20 @@ android {
             buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_EXTERNAL_PLAYBACK_KEEP_ALIVE_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_P2P_ENABLED", "true")
         }
         create("playstore") {
             dimension = "distribution"
-            applicationId = "com.nuvio.app"
+            // Meowio's own Play Store package name (permanent once the first build is uploaded).
+            applicationId = "com.meowio.tv.play"
             buildConfigField("boolean", "FEATURE_PLUGINS_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_IN_APP_UPDATES_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_EXTERNAL_TRAILERS_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_EXTERNAL_PLAYBACK_KEEP_ALIVE_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_CUSTOM_SERVER_CONNECTIONS_ENABLED", "false")
+            // Peer-to-peer (torrent) streaming is left out of the Google Play build.
+            buildConfigField("boolean", "FEATURE_P2P_ENABLED", "false")
         }
     }
 
@@ -247,7 +251,9 @@ android {
                 "proguard-rules.pro"
             )
 
-            buildConfigField("boolean", "IS_DEBUG_BUILD", "true")
+            // Debug settings and the supporter-tier preview only exist in development builds
+            // (-Pdebuggable=true); the shipped build hides them.
+            buildConfigField("boolean", "IS_DEBUG_BUILD", debuggableBuild.toString())
             buildConfigField("String", "SENTRY_ENVIRONMENT", buildConfigString("debug"))
 
             // Dev environment (from local.dev.properties)
@@ -391,7 +397,7 @@ android {
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
-        variant.applicationId.set(if (isPlaystore) "com.nuvio.appdebug" else "com.meowio.tv")
+        variant.applicationId.set(if (isPlaystore) "com.meowio.tv.play.debug" else "com.meowio.tv")
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->

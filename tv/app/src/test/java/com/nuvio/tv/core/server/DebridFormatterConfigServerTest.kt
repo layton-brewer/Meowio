@@ -36,7 +36,7 @@ class DebridFormatterConfigServerTest {
             )
         )
 
-        val response = server.serve(FakePostSession(body))
+        val response = server.serve(FakePostSession(body, pin = server.pinGuard.pin))
 
         assertEquals(NanoHTTPD.Response.Status.OK, response.status)
         assertEquals("🔥4K UHD ☁️", saved?.nameTemplate)
@@ -65,16 +65,38 @@ class DebridFormatterConfigServerTest {
             )
         )
 
-        val response = server.serve(FakePostSession(body))
+        val response = server.serve(FakePostSession(body, pin = server.pinGuard.pin))
 
         assertEquals(NanoHTTPD.Response.Status.OK, response.status)
         assertEquals("", saved?.nameTemplate)
         assertEquals("", saved?.descriptionTemplate)
     }
 
+    @Test
+    fun `refuses api calls without the right pin and locks after too many wrong ones`() {
+        var saved: DebridFormatterSettings? = null
+        val server = DebridFormatterConfigServer(
+            currentSettingsProvider = { DebridFormatterSettings(nameTemplate = "", descriptionTemplate = "") },
+            onSettingsChanged = { saved = it }
+        )
+        val body = Gson().toJson(mapOf("nameTemplate" to "x", "descriptionTemplate" to "y"))
+
+        assertEquals(NanoHTTPD.Response.Status.UNAUTHORIZED, server.serve(FakePostSession(body)).status)
+        val wrongPin = if (server.pinGuard.pin == "123456") "654321" else "123456"
+        repeat(10) {
+            assertEquals(NanoHTTPD.Response.Status.UNAUTHORIZED, server.serve(FakePostSession(body, pin = wrongPin)).status)
+        }
+        assertEquals(
+            NanoHTTPD.Response.Status.FORBIDDEN,
+            server.serve(FakePostSession(body, pin = server.pinGuard.pin)).status
+        )
+        assertEquals(null, saved)
+    }
+
     private class FakePostSession(
         body: String,
-        private val uri: String = "/api/settings"
+        private val uri: String = "/api/settings",
+        private val pin: String? = null
     ) : NanoHTTPD.IHTTPSession {
         private val bytes = body.toByteArray(StandardCharsets.UTF_8)
 
@@ -83,7 +105,7 @@ class DebridFormatterConfigServerTest {
         override fun getHeaders(): Map<String, String> = mapOf(
             "content-length" to bytes.size.toString(),
             "content-type" to "application/json; charset=utf-8"
-        )
+        ) + listOfNotNull(pin?.let { LocalServerPinGuard.HEADER to it })
         override fun getInputStream(): InputStream = ByteArrayInputStream(bytes)
         override fun getMethod(): NanoHTTPD.Method = NanoHTTPD.Method.POST
         override fun getParms(): Map<String, String> = emptyMap()

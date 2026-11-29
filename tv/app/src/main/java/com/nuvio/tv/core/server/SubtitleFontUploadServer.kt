@@ -14,11 +14,15 @@ class SubtitleFontUploadServer(
     port: Int
 ) : NanoHTTPD(port) {
 
-    override fun serve(session: IHTTPSession): Response = when {
+    /** The PIN the TV shows next to the QR code; every /api/ call must carry it. */
+    val pinGuard = LocalServerPinGuard()
+
+
+    override fun serve(session: IHTTPSession): Response = pinGuard.refusal(session) ?: when {
         session.method == Method.GET && session.uri == "/" -> newFixedLengthResponse(
             Response.Status.OK,
             "text/html; charset=utf-8",
-            SubtitleFontWebPage.html(context)
+            pinGuard.injectInto(context, SubtitleFontWebPage.html(context))
         )
         session.method == Method.GET && session.uri == "/logo.png" -> serveLogo()
         session.method == Method.POST && session.uri == "/api/font" -> handleUpload(session)

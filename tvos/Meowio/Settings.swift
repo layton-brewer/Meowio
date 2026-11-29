@@ -256,11 +256,11 @@ final class SettingsStore: ObservableObject {
         liveVpnEnabled = d.object(forKey: "liveVpnEnabled") as? Bool ?? false
         liveVpnProxy = d.string(forKey: "liveVpnProxy") ?? ""
         liveTabVisible = d.object(forKey: "liveTabVisible") as? Bool ?? true
-        aiKey = d.string(forKey: "aiKey") ?? ""
+        aiKey = d.secret(forKey: "aiKey") ?? ""
         aiModel = d.string(forKey: "aiModel") ?? ""
-        tmdbKey = d.string(forKey: "tmdbKey") ?? ""
+        tmdbKey = d.secret(forKey: "tmdbKey") ?? ""
         debridService = DebridService(rawValue: d.string(forKey: "debridService") ?? "") ?? .none
-        debridKey = d.string(forKey: "debridKey") ?? ""
+        debridKey = d.secret(forKey: "debridKey") ?? ""
         audioLanguage = d.string(forKey: "audioLanguage") ?? ""
         subtitleLanguage = d.string(forKey: "subtitleLanguage") ?? ""
         subtitlesOn = d.object(forKey: "subtitlesOn") as? Bool ?? false
@@ -303,11 +303,11 @@ final class SettingsStore: ObservableObject {
         d.set(liveVpnEnabled, forKey: "liveVpnEnabled")
         d.set(liveVpnProxy, forKey: "liveVpnProxy")
         d.set(liveTabVisible, forKey: "liveTabVisible")
-        d.set(aiKey, forKey: "aiKey")
+        d.setSecret(aiKey, forKey: "aiKey")
         d.set(aiModel, forKey: "aiModel")
-        d.set(tmdbKey, forKey: "tmdbKey")
+        d.setSecret(tmdbKey, forKey: "tmdbKey")
         d.set(debridService.rawValue, forKey: "debridService")
-        d.set(debridKey, forKey: "debridKey")
+        d.setSecret(debridKey, forKey: "debridKey")
         d.set(audioLanguage, forKey: "audioLanguage")
         d.set(subtitleLanguage, forKey: "subtitleLanguage")
         d.set(subtitlesOn, forKey: "subtitlesOn")

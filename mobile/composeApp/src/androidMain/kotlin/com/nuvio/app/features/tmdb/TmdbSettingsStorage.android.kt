@@ -1,5 +1,7 @@
 package com.nuvio.app.features.tmdb
 
+import com.nuvio.app.core.security.readSecret
+import com.nuvio.app.core.security.SecretCipher
 import android.content.Context
 import android.content.SharedPreferences
 import com.nuvio.app.core.sync.decodeSyncBoolean
@@ -55,13 +57,17 @@ actual object TmdbSettingsStorage {
         saveBoolean(enabledKey, enabled)
     }
 
-    actual fun loadApiKey(): String? =
-        preferences?.getString(ProfileScopedKey.of(apiKeyKey), null)
+    actual fun loadApiKey(): String? {
+        val key = ProfileScopedKey.of(apiKeyKey)
+        return readSecret(preferences?.getString(key, null)) { sealed ->
+            preferences?.edit()?.putString(key, sealed)?.apply()
+        }
+    }
 
     actual fun saveApiKey(apiKey: String) {
         preferences
             ?.edit()
-            ?.putString(ProfileScopedKey.of(apiKeyKey), apiKey)
+            ?.putString(ProfileScopedKey.of(apiKeyKey), SecretCipher.seal(apiKey))
             ?.apply()
     }
 
