@@ -344,6 +344,7 @@ object ProfileRepository {
         ensureTrackingProvidersRegistered()
         TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
         ProfilePinCacheStorage.removePayload(profileIndex)
+        com.nuvio.app.core.sync.CrossDeviceSettingsSync.clear(profileIndex)
         runCatching { WatchProgressStorage.savePayload(profileIndex, "") }
         runCatching { LibraryStorage.savePayload(profileIndex, "") }
         runCatching { WatchedStorage.savePayload(profileIndex, "") }

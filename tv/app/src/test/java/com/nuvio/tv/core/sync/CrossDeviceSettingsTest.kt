@@ -89,4 +89,51 @@ class CrossDeviceSettingsTest {
         assertFalse(values.values.any { it.toString().contains("secret") })
         assertFalse(CrossDeviceSettings.entries.any { it.mobile.key.contains("api_key") || it.tv.key.contains("api_key") })
     }
+
+    @Test
+    fun `manual source selection from Apple TV arrives as the user's manual choice`() {
+        val written = CrossDeviceSettings.write(
+            emptyMap(),
+            CrossDeviceSettings.Side.TV,
+            mapOf("stream_auto_play_mode" to encoded("string", JsonPrimitive("MANUAL")))
+        )
+        assertEquals(encoded("string", JsonPrimitive("MANUAL_USER")), written.getValue("player_settings")["stream_auto_play_mode"])
+    }
+
+    @Test
+    fun `a new edit beats times already seen from a device whose clock runs ahead`() {
+        val seen = CrossDeviceSettings.State(
+            values = mapOf("skip_intro_enabled" to encoded("boolean", JsonPrimitive(false))),
+            changedAt = mapOf("skip_intro_enabled" to 1_000L)
+        )
+        val edited = CrossDeviceSettings.stamp(
+            previous = seen,
+            current = mapOf("skip_intro_enabled" to encoded("boolean", JsonPrimitive(true))),
+            nowMs = 500
+        )
+        assertEquals(1_001L, edited.time("skip_intro_enabled"))
+    }
+
+    @Test
+    fun `own platform copy only wins settings it changed more recently`() {
+        val local = CrossDeviceSettings.State(
+            values = mapOf(
+                "skip_intro_enabled" to encoded("boolean", JsonPrimitive(true)),
+                "stream_auto_play_next_episode_enabled" to encoded("boolean", JsonPrimitive(true))
+            ),
+            changedAt = mapOf("skip_intro_enabled" to 50L, "stream_auto_play_next_episode_enabled" to 10L)
+        )
+        val own = CrossDeviceSettings.State(
+            values = mapOf(
+                "skip_intro_enabled" to encoded("boolean", JsonPrimitive(false)),
+                "stream_auto_play_next_episode_enabled" to encoded("boolean", JsonPrimitive(false))
+            ),
+            changedAt = mapOf("skip_intro_enabled" to 20L, "stream_auto_play_next_episode_enabled" to 40L)
+        )
+        val (winners, state) = CrossDeviceSettings.resolveOwnCopy(local, own)
+        assertEquals(encoded("boolean", JsonPrimitive(true)), winners["skip_intro_enabled"])
+        assertEquals(encoded("boolean", JsonPrimitive(false)), winners["stream_auto_play_next_episode_enabled"])
+        assertEquals(50L, state.time("skip_intro_enabled"))
+        assertEquals(40L, state.time("stream_auto_play_next_episode_enabled"))
+    }
 }

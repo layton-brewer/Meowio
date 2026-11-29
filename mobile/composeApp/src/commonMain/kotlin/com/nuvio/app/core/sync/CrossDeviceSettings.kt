@@ -240,7 +240,7 @@ object CrossDeviceSettings {
         val changed = mutableMapOf<String, MutableMap<String, JsonElement>>()
         values.forEach { (id, value) ->
             val entry = entriesById[id] ?: return@forEach
-            val normalized = normalize(entry, value)
+            val normalized = userManualChoice(id, normalize(entry, value))
             val slot = entry.slot(side)
             val current = features[slot.feature]
             if (normalize(entry, current?.get(slot.key)) == normalized) return@forEach
@@ -258,9 +258,12 @@ object CrossDeviceSettings {
     fun stamp(previous: State?, current: Map<String, JsonElement>, nowMs: Long): State {
         if (previous == null) return State(values = current, changedAt = emptyMap())
         val changedAt = previous.changedAt.toMutableMap()
+        // A new edit always beats every time this device has already seen, even when another
+        // device's clock runs ahead of this one.
+        val editTime = maxOf(nowMs, (previous.changedAt.values.maxOrNull() ?: 0L) + 1)
         current.forEach { (id, value) ->
             val before = previous.values[id] ?: JsonNull
-            if (before != value) changedAt[id] = nowMs
+            if (before != value) changedAt[id] = editTime
         }
         return State(values = current, changedAt = changedAt.filterKeys { it in current })
     }
@@ -279,6 +282,30 @@ object CrossDeviceSettings {
             }
         }
         return State(values = values, changedAt = changedAt)
+    }
+
+    /**
+     * For taking this platform's own settings copy (shared by every phone, every computer or every
+     * Android TV): per shared setting, whichever side changed it last wins, and keeps its time.
+     * Returns the values to write over the copy, and the state to remember afterwards. Settings
+     * neither side ever stamped are left out, so the copy's value applies as before.
+     */
+    fun resolveOwnCopy(local: State, own: State?): Pair<Map<String, JsonElement>, State> {
+        val winners = mutableMapOf<String, JsonElement>()
+        val changedAt = local.changedAt.toMutableMap()
+        entries.forEach { entry ->
+            val id = entry.id
+            val localTime = local.time(id)
+            val ownTime = own?.time(id) ?: 0L
+            if (maxOf(localTime, ownTime) <= 0L) return@forEach
+            if (own != null && ownTime > localTime) {
+                winners[id] = own.values[id] ?: JsonNull
+                changedAt[id] = ownTime
+            } else {
+                winners[id] = local.values[id] ?: JsonNull
+            }
+        }
+        return winners to State(values = local.values + winners, changedAt = changedAt)
     }
 
     /** Settings [merged] holds a newer value for than [local], to write into this device. */
@@ -331,6 +358,20 @@ object CrossDeviceSettings {
             ?.sorted()
             ?.let { items -> JsonArray(items.map { JsonPrimitive(it) }) }
         else -> null
+    }
+
+    /**
+     * Apple TV 0.2.87 wrote a Manual choice as "MANUAL", which the Android and desktop apps read as
+     * an old value and turn into Smart. Coming from another device it is always a user's choice.
+     */
+    private fun userManualChoice(id: String, value: JsonElement): JsonElement {
+        if (id != "stream_auto_play_mode") return value
+        val raw = ((value as? JsonObject)?.get("value") as? JsonPrimitive)?.contentOrNull
+        if (raw != "MANUAL") return value
+        return buildJsonObject {
+            put("type", JsonPrimitive(STRING))
+            put("value", JsonPrimitive("MANUAL_USER"))
+        }
     }
 
     private fun JsonObject?.orEmpty(): JsonObject = this ?: JsonObject(emptyMap())

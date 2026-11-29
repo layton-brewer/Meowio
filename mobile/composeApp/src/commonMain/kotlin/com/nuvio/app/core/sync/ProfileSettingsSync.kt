@@ -48,6 +48,8 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -100,6 +102,9 @@ object ProfileSettingsSync {
         observeJob?.cancel()
         observeJob = null
         skipNextPushSignature = null
+        // Signed out: what this device remembered about the account's shared settings must not
+        // come back as fresh edits after the next sign-in.
+        CrossDeviceSettingsSync.clearAll()
         ProviderCredentialSync.clearAccountState()
         MediaServerSync.clearAccountState()
     }
@@ -169,11 +174,29 @@ object ProfileSettingsSync {
             }
 
             if (ProfileRepository.activeProfileId != profileId) return false
-            // Note edits made on this device first, so settings this copy brings in
-            // are not taken for local edits.
-            CrossDeviceSettingsSync.stampLocal(profileId, localBlob.features.crossDeviceFeatures())
-            applyRemoteBlob(remoteBlob)
-            CrossDeviceSettingsSync.settle(profileId, exportSettingsBlob().features.crossDeviceFeatures())
+            // Per shared setting, keep whichever side changed it last: an edit made here, or a value
+            // taken from another device, is never reverted by an older copy pushed by a sibling device.
+            val resolved = CrossDeviceSettingsSync.resolveOwnCopy(
+                profileId = profileId,
+                localFeatures = localBlob.features.crossDeviceFeatures(),
+                copyFeatures = remoteBlob.features.crossDeviceFeatures(),
+                ownSection = remoteJson[CrossDeviceSettings.SECTION_KEY],
+            )
+            val patchedBlob = remoteBlob.copy(features = remoteBlob.features.withCrossDevice(resolved.changes))
+            if (buildSignature(patchedBlob) == localSignature) {
+                CrossDeviceSettingsSync.saveState(profileId, resolved.merged)
+                return false
+            }
+            applyRemoteBlob(patchedBlob)
+            CrossDeviceSettingsSync.settle(profileId, exportSettingsBlob().features.crossDeviceFeatures(), resolved.merged)
+            if (resolved.changes.isNotEmpty()) {
+                // The copy on the account is behind this device for those settings: bring it up to date.
+                runCatching { pushToRemoteLocked(profileId, exportSettingsBlob()) }
+                    .onFailure { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        log.w(error) { "pull(profileId=$profileId) — could not send newer shared settings back" }
+                    }
+            }
             skipNextPushSignature = currentObservedStateSignature()
         } finally {
             isApplyingRemoteBlob = false
@@ -196,11 +219,18 @@ object ProfileSettingsSync {
             ownSection = ownSection,
             features = localBlob.features.crossDeviceFeatures(),
         )
-        if (incoming.isEmpty() || ProfileRepository.activeProfileId != profileId) return false
+        // The merged state is saved only once its values are really written here; otherwise this
+        // device's old values would later look like fresh edits and overwrite the other devices.
+        if (ProfileRepository.activeProfileId != profileId) return false
+        currentCoroutineContext().ensureActive()
+        if (incoming.changes.isEmpty()) {
+            CrossDeviceSettingsSync.saveState(profileId, incoming.merged)
+            return false
+        }
         isApplyingRemoteBlob = true
         try {
-            applyRemoteBlob(localBlob.copy(features = localBlob.features.withCrossDevice(incoming)))
-            CrossDeviceSettingsSync.settle(profileId, exportSettingsBlob().features.crossDeviceFeatures())
+            applyRemoteBlob(localBlob.copy(features = localBlob.features.withCrossDevice(incoming.changes)))
+            CrossDeviceSettingsSync.settle(profileId, exportSettingsBlob().features.crossDeviceFeatures(), incoming.merged)
         } finally {
             isApplyingRemoteBlob = false
         }
@@ -268,11 +298,37 @@ object ProfileSettingsSync {
     }
 
     private suspend fun pushToRemoteLocked(profileId: Int, blob: MobileProfileSettingsBlob) {
+        var toPush = blob
+        // Another phone or computer on this copy may have pushed newer shared settings since this
+        // device last pulled: take them first, so this push does not wipe them out.
+        val ownSection = CrossDeviceSettingsSync.readSection(profileId, MOBILE_SYNC_PLATFORM)
+        if (ownSection != null && ProfileRepository.activeProfileId == profileId) {
+            val incoming = CrossDeviceSettingsSync.pullIncoming(
+                profileId = profileId,
+                ownPlatform = MOBILE_SYNC_PLATFORM,
+                ownSection = ownSection,
+                features = blob.features.crossDeviceFeatures(),
+                includeOtherPlatforms = false,
+            )
+            if (incoming.changes.isEmpty()) {
+                CrossDeviceSettingsSync.saveState(profileId, incoming.merged)
+            } else {
+                isApplyingRemoteBlob = true
+                try {
+                    applyRemoteBlob(blob.copy(features = blob.features.withCrossDevice(incoming.changes)))
+                    toPush = exportSettingsBlob()
+                    CrossDeviceSettingsSync.settle(profileId, toPush.features.crossDeviceFeatures(), incoming.merged)
+                    skipNextPushSignature = currentObservedStateSignature()
+                } finally {
+                    isApplyingRemoteBlob = false
+                }
+            }
+        }
         val params = buildJsonObject {
             put("p_profile_id", profileId)
             put("p_platform", MOBILE_SYNC_PLATFORM)
-            val shared = CrossDeviceSettingsSync.sectionForPush(profileId, blob.features.crossDeviceFeatures())
-            put("p_settings_json", json.encodeToJsonElement(MobileProfileSettingsBlob.serializer(), blob.copy(shared = shared)))
+            val shared = CrossDeviceSettingsSync.sectionForPush(profileId, toPush.features.crossDeviceFeatures())
+            put("p_settings_json", json.encodeToJsonElement(MobileProfileSettingsBlob.serializer(), toPush.copy(shared = shared)))
             putSyncOriginClientId()
         }
         SupabaseProvider.client.postgrest.rpc("sync_push_profile_settings_blob", params)
