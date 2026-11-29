@@ -513,6 +513,163 @@ final class AccountStore: ObservableObject {
         if let name = value(theme, "selected_theme") as? String, let t = themes[name] { settings.theme = t }
     }
 
+    // MARK: Settings shared with every device (phone, desktop, Android TV)
+
+    /// The shared section every Meowio app keeps in its settings copy (`CrossDeviceSettings` on Android).
+    private static let sharedSectionKey = "meowio_shared"
+    private static let sharedPlatforms = ["tv", "mobile", "desktop"]
+
+    /// Apple TV's themes under the names the other apps use. The custom theme stays on this device.
+    private static let sharedThemeNames: [MeowioTheme: String] = [
+        .meowio: "VIOLET", .ocean: "OCEAN", .emerald: "EMERALD", .amber: "AMBER", .rose: "ROSE",
+        .crimson: "CRIMSON", .sunset: "SUNSET", .aurora: "AURORA", .midnight: "MIDNIGHT", .white: "WHITE"
+    ]
+
+    private static func encoded(_ type: String, _ value: Any) -> [String: Any] { ["type": type, "value": value] }
+
+    /// Changes whenever a setting Apple TV shares with the other devices changes here.
+    static func sharedSettingsFingerprint(_ settings: SettingsStore) -> String {
+        sharedValues(settings).sorted { $0.key < $1.key }.map { "\($0.key)=\(fingerprint($0.value))" }.joined(separator: "|")
+    }
+
+    /// One spelling per value, so two values can be compared.
+    private static func fingerprint(_ value: Any?) -> String {
+        guard let value, !(value is NSNull),
+              let data = try? JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys]) else { return "null" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// This Apple TV's settings as shared values. Settings Apple TV has no exact match for are left out.
+    private static func sharedValues(_ settings: SettingsStore) -> [String: Any] {
+        var out: [String: Any] = [
+            "stream_auto_play_mode": encoded("string", settings.streamMode == .manual ? "MANUAL" : "SMART"),
+            "stream_auto_play_next_episode_enabled": encoded("boolean", settings.autoNext),
+            "stream_auto_play_fallback_on_failure": encoded("boolean", settings.failoverEnabled),
+            "stream_auto_play_fallback_max_sources": encoded("int", settings.maxSwitches),
+            "stream_auto_play_fallback_startup_timeout_seconds": encoded("int", settings.startupTimeout),
+            "stream_auto_play_reuse_binge_group": encoded("boolean", settings.sameRelease),
+            "preload_next_episode_sources": encoded("boolean", settings.preloadNext),
+            "stream_pinned_sources": encoded("string_set", settings.pinnedSources.sorted()),
+            "skip_intro_enabled": encoded("boolean", settings.skipIntro),
+            "preferred_audio_language": encoded("string", settings.audioLanguage.isEmpty ? "default" : settings.audioLanguage),
+            "subtitle_preferred_language": encoded("string", !settings.subtitlesOn ? "none"
+                                                   : (settings.subtitleLanguage.isEmpty ? "device" : settings.subtitleLanguage))
+        ]
+        if let theme = sharedThemeNames[settings.theme] { out["selected_theme"] = encoded("string", theme) }
+        return out
+    }
+
+    /// Writes one shared value from another device into Apple TV's settings, where Apple TV has the setting.
+    private static func applyShared(_ id: String, _ encoded: Any?, to settings: SettingsStore) {
+        let value = (encoded as? [String: Any])?["value"]
+        func bool() -> Bool? { value as? Bool }
+        func int() -> Int? { (value as? NSNumber)?.intValue }
+        func string() -> String? { value as? String }
+        func code(_ raw: String) -> String {
+            let c = raw.lowercased()
+            if let hit = Languages.all.first(where: { $0.code == c || $0.alt.contains(c) }) { return hit.code }
+            return String(c.prefix(2))
+        }
+        switch id {
+        case "stream_auto_play_mode":
+            if let mode = string() { settings.streamMode = (mode == "MANUAL" || mode == "MANUAL_USER") ? .manual : .smart }
+        case "stream_auto_play_next_episode_enabled": if let v = bool() { settings.autoNext = v }
+        case "stream_auto_play_fallback_on_failure": if let v = bool() { settings.failoverEnabled = v }
+        case "stream_auto_play_fallback_max_sources": if let v = int(), v > 0 { settings.maxSwitches = v }
+        case "stream_auto_play_fallback_startup_timeout_seconds": if let v = int(), v > 0 { settings.startupTimeout = v }
+        case "stream_auto_play_reuse_binge_group": if let v = bool() { settings.sameRelease = v }
+        case "preload_next_episode_sources": if let v = bool() { settings.preloadNext = v }
+        case "stream_pinned_sources": settings.pinnedSources = (value as? [String]) ?? []
+        case "skip_intro_enabled": if let v = bool() { settings.skipIntro = v }
+        case "preferred_audio_language":
+            let audio = string() ?? "device"
+            switch audio {
+            case "default", "original", "": settings.audioLanguage = ""
+            case "device": settings.audioLanguage = code(Locale.current.language.languageCode?.identifier ?? "")
+            default: settings.audioLanguage = code(audio)
+            }
+        case "subtitle_preferred_language":
+            let sub = string() ?? "none"
+            switch sub {
+            case "none": settings.subtitlesOn = false
+            case "forced": break
+            case "device", "": settings.subtitlesOn = true; settings.subtitleLanguage = ""
+            default: settings.subtitlesOn = true; settings.subtitleLanguage = code(sub)
+            }
+        case "selected_theme":
+            if let name = string(), let theme = sharedThemeNames.first(where: { $0.value == name })?.key { settings.theme = theme }
+        default: break
+        }
+    }
+
+    /// Brings settings changed on the phone, the desktop app or Android TV to this Apple TV, newest change first,
+    /// and sends settings changed here to the account so the other devices pick them up.
+    /// [beforeMerge] runs after this Apple TV's own edits are noted, so settings it changes are not taken for edits.
+    func syncSharedSettings(profileId: Int, settings: SettingsStore, beforeMerge: () async -> Void = {}) async {
+        guard signedIn else { return }
+        let store = ProfileScope.defaults(for: profileId)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let saved = (store.string(forKey: "sharedSettingsState")?.data(using: .utf8))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        var values = saved?["values"] as? [String: Any] ?? [:]
+        var changedAt = (saved?["changed_at"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.int64Value }
+        let derivedBefore = saved?["derived"] as? [String: Any]
+
+        // Edits made on this Apple TV since last time. The first run counts nothing as edited,
+        // so an untouched Apple TV never overwrites the other devices.
+        var editedHere = false
+        let mine = Self.sharedValues(settings)
+        for (id, value) in mine {
+            if let derivedBefore {
+                if Self.fingerprint(derivedBefore[id]) != Self.fingerprint(value) {
+                    values[id] = value
+                    changedAt[id] = now
+                    editedHere = true
+                }
+            } else if values[id] == nil {
+                values[id] = value
+            }
+        }
+
+        await beforeMerge()
+
+        // The shared sections of every settings copy on the account.
+        var tvRow: [String: Any]?
+        var tvRowTimes: [String: Int64] = [:]
+        var readTV = false
+        for platform in Self.sharedPlatforms {
+            let r = await rpc("sync_pull_profile_settings_blob", ["p_profile_id": profileId, "p_platform": platform])
+            guard r.status < 300 else { continue }
+            let row = (r.json as? [[String: Any]])?.first ?? (r.json as? [String: Any])
+            let blob = row?["settings_json"] as? [String: Any]
+            if platform == "tv" { tvRow = blob; readTV = true }
+            guard let section = blob?[Self.sharedSectionKey] as? [String: Any] else { continue }
+            let remoteValues = section["values"] as? [String: Any] ?? [:]
+            let remoteTimes = (section["changed_at"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.int64Value }
+            if platform == "tv" { tvRowTimes = remoteTimes }
+            for (id, time) in remoteTimes where time > (changedAt[id] ?? 0) {
+                changedAt[id] = time
+                values[id] = remoteValues[id] ?? NSNull()
+                Self.applyShared(id, remoteValues[id], to: settings)
+            }
+        }
+
+        let section: [String: Any] = ["format": 1, "values": values, "changed_at": changedAt]
+        let state: [String: Any] = ["values": values, "changed_at": changedAt, "derived": Self.sharedValues(settings)]
+        if let data = try? JSONSerialization.data(withJSONObject: state) {
+            store.set(String(decoding: data, as: UTF8.self), forKey: "sharedSettingsState")
+        }
+
+        // Apple TV has no settings copy of its own, so its edits go into the Android TV copy's shared section,
+        // leaving the Android TV settings in it as they are. Only when the copy could be read, so none is lost.
+        let newer = changedAt.contains { $0.value > (tvRowTimes[$0.key] ?? 0) }
+        guard editedHere, newer, readTV else { return }
+        var blob = tvRow ?? [:]
+        blob[Self.sharedSectionKey] = section
+        _ = await rpc("sync_push_profile_settings_blob", ["p_profile_id": profileId, "p_platform": "tv",
+                                                          "p_settings_json": blob, "p_origin_client_id": clientId])
+    }
+
     // MARK: Debrid keys (the account's provider credentials, shared with the phone and Android TV)
 
     private static func credentialId(_ s: DebridService) -> String? {
@@ -573,7 +730,9 @@ final class AccountStore: ObservableObject {
         defer { busy = false; lastSync = Date() }
         await syncAddons(profile: profile, settings: settings)
         await syncCredentials(profileId: profile.id, settings: settings)
-        await pullTVSettings(profileId: profile.id, settings: settings)
+        await syncSharedSettings(profileId: profile.id, settings: settings) {
+            await self.pullTVSettings(profileId: profile.id, settings: settings)
+        }
         await syncLibrary(profileId: profile.id, library: library)
         await syncProgress(profileId: profile.id, library: library)
         await syncWatched(profileId: profile.id, library: library)
