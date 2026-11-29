@@ -366,6 +366,8 @@ object ProfileRepository {
                 if (verifyResult.unlocked) {
                     pullProfiles()
                     rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
+                } else if (verifyResult.retryAfterSeconds > 0) {
+                    rememberServerPinLockout(profileIndex, verifyResult.retryAfterSeconds)
                 }
             }
         }.getOrElse { e ->
@@ -493,6 +495,16 @@ object ProfileRepository {
         syncPinCache(profiles)
     }
 
+    /** Keeps the server's lockout on this device, so switching to airplane mode does not lift it. */
+    private fun rememberServerPinLockout(profileIndex: Int, retryAfterSeconds: Int) {
+        val raw = ProfilePinCacheStorage.loadPayload(profileIndex).orEmpty().trim()
+        if (raw.isEmpty()) return
+        val cached = runCatching { json.decodeFromString<CachedProfilePinPayload>(raw) }.getOrNull() ?: return
+        val until = pinClockNowMs() + retryAfterSeconds * 1000L
+        if (until <= cached.lockedUntilEpochMs) return
+        ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(cached.copy(lockedUntilEpochMs = until)))
+    }
+
     private fun rememberVerifiedPin(profileIndex: Int, pin: String) {
         val profile = _state.value.profiles.find { it.profileIndex == profileIndex }
         val salt = generateProfilePinSalt()
@@ -537,11 +549,41 @@ object ProfileRepository {
             )
         }
 
+        val now = pinClockNowMs()
+        if (cached.lockedUntilEpochMs > now) {
+            return PinVerifyResult(
+                unlocked = false,
+                retryAfterSeconds = ((cached.lockedUntilEpochMs - now + 999L) / 1000L).toInt(),
+                message = localizedString(Res.string.pin_incorrect),
+            )
+        }
         val digest = hashProfilePin(profileIndex = profileIndex, salt = cached.salt, pin = pin)
         return if (digest == cached.digest) {
+            if (cached.failedAttempts != 0 || cached.lockedUntilEpochMs != 0L) {
+                ProfilePinCacheStorage.savePayload(
+                    profileIndex,
+                    json.encodeToString(cached.copy(failedAttempts = 0, lockedUntilEpochMs = 0L)),
+                )
+            }
             PinVerifyResult(unlocked = true)
         } else {
-            PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
+            // Going offline must not allow unlimited guesses at a short PIN.
+            val failures = cached.failedAttempts + 1
+            val lockMs = offlinePinLockoutMs(failures)
+            ProfilePinCacheStorage.savePayload(
+                profileIndex,
+                json.encodeToString(
+                    cached.copy(
+                        failedAttempts = failures,
+                        lockedUntilEpochMs = if (lockMs > 0L) now + lockMs else 0L,
+                    )
+                ),
+            )
+            PinVerifyResult(
+                unlocked = false,
+                retryAfterSeconds = (lockMs / 1000L).toInt(),
+                message = localizedString(Res.string.pin_incorrect),
+            )
         }
     }
 

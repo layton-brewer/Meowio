@@ -243,7 +243,8 @@ private fun AttributionDetailRow(
 
     Card(
         onClick = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url)))
+            // Many TV devices have no browser: a web link must not crash the app.
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.url))) }
         },
         modifier = modifier
             .fillMaxWidth()

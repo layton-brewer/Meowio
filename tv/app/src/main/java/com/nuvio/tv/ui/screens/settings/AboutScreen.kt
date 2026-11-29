@@ -161,7 +161,8 @@ fun AboutSettingsContent(
                                         Intent.ACTION_VIEW,
                                         Uri.parse("https://nuvio.tv/privacy-policy")
                                     )
-                                    context.startActivity(intent)
+                                    // Many TV devices have no browser: a web link must not crash the app.
+                                    runCatching { context.startActivity(intent) }
                                 }
                             )
 

@@ -692,7 +692,8 @@ private fun AuthTermsAcknowledgement() {
             text = stringResource(R.string.auth_qr_terms_link),
             modifier = Modifier
                 .clickable {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://nuvio.tv/terms")))
+                    // Many TV devices have no browser: a web link must not crash the app.
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://nuvio.tv/terms"))) }
                 }
                 .semantics { role = Role.Button },
             style = MaterialTheme.typography.bodyMedium.copy(
