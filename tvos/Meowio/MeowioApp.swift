@@ -108,6 +108,13 @@ struct ProfileRoot: View {
                 guard !Task.isCancelled, account.signedIn, !account.busy else { return }
                 await account.syncCredentials(profileId: profile.id, settings: settings)
             }
+            .task(id: AccountStore.sharedSettingsFingerprint(settings)) {
+                // Autoplay, languages, Skip Intro and theme changed here reach the phone, desktop and
+                // Android TV a moment after the last change.
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled, account.signedIn, !account.busy else { return }
+                await account.syncSharedSettings(profileId: profile.id, settings: settings)
+            }
             .onChange(of: settings.addons) { _, addons in
                 let current = profiles.profiles.first { $0.id == profile.id } ?? profile
                 guard !current.usesPrimaryAddons || current.id == 1 else { return }
