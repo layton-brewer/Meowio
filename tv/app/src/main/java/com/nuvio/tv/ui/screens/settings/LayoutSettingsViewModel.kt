@@ -567,8 +567,9 @@ class LayoutSettingsViewModel @Inject constructor(
         _streamBadgeUiState.update {
             it.copy(
                 isQrModeActive = true,
-                qrCodeBitmap = QrCodeGenerator.generate(url, 512),
+                qrCodeBitmap = QrCodeGenerator.generate(server.pinGuard.qrUrl(url), 512),
                 serverUrl = url,
+                serverPin = server.pinGuard.pin,
                 serverError = null
             )
         }
@@ -580,7 +581,7 @@ class LayoutSettingsViewModel @Inject constructor(
             it.copy(
                 isQrModeActive = false,
                 qrCodeBitmap = null,
-                serverUrl = null
+                serverUrl = null, serverPin = null
             )
         }
     }
@@ -1055,8 +1056,9 @@ class LayoutSettingsViewModel @Inject constructor(
         _customPosterQrState.update {
             it.copy(
                 isActive = true,
-                qrCodeBitmap = com.nuvio.tv.core.qr.QrCodeGenerator.generate(url, 512),
+                qrCodeBitmap = com.nuvio.tv.core.qr.QrCodeGenerator.generate(server.pinGuard.qrUrl(url), 512),
                 serverUrl = url,
+                serverPin = server.pinGuard.pin,
                 serverError = null
             )
         }
@@ -1065,7 +1067,7 @@ class LayoutSettingsViewModel @Inject constructor(
     fun stopCustomPosterQrMode() {
         stopCustomPosterServer()
         _customPosterQrState.update {
-            it.copy(isActive = false, qrCodeBitmap = null, serverUrl = null)
+            it.copy(isActive = false, qrCodeBitmap = null, serverUrl = null, serverPin = null)
         }
     }
 
@@ -1108,6 +1110,7 @@ data class StreamBadgeSettingsUiState(
     val isQrModeActive: Boolean = false,
     val qrCodeBitmap: Bitmap? = null,
     val serverUrl: String? = null,
+    val serverPin: String? = null,
     val serverError: String? = null
 ) {
     val rules: StreamBadgeRules
@@ -1133,5 +1136,6 @@ data class CustomPosterQrState(
     val isActive: Boolean = false,
     val qrCodeBitmap: android.graphics.Bitmap? = null,
     val serverUrl: String? = null,
+    val serverPin: String? = null,
     val serverError: String? = null
 )

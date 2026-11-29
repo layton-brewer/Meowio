@@ -12,7 +12,12 @@ class CustomPosterConfigServer(
     port: Int = 8092
 ) : NanoHTTPD(port) {
 
+    /** The PIN the TV shows next to the QR code; every /api/ call must carry it. */
+    val pinGuard = LocalServerPinGuard()
+
+
     override fun serve(session: IHTTPSession): Response {
+        pinGuard.refusal(session)?.let { return it }
         return when {
             session.method == Method.GET && session.uri == "/" -> serveWebPage()
             session.method == Method.GET && session.uri == "/api/pattern" -> serveCurrentPattern()
@@ -26,7 +31,7 @@ class CustomPosterConfigServer(
         newFixedLengthResponse(
             Response.Status.OK,
             "text/html; charset=utf-8",
-            CustomPosterWebPage.html(context)
+            pinGuard.injectInto(context, CustomPosterWebPage.html(context))
         )
 
     private fun serveCurrentPattern(): Response {

@@ -29,6 +29,7 @@ data class SubtitleFontImportState(
     val isActive: Boolean = false,
     val qrCodeBitmap: Bitmap? = null,
     val serverUrl: String? = null,
+    val serverPin: String? = null,
     val error: String? = null
 )
 
@@ -73,8 +74,9 @@ class SubtitleFontsViewModel @Inject constructor(
         val url = "http://$ip:${startedServer.listeningPort}"
         mutableImportState.value = SubtitleFontImportState(
             isActive = true,
-            qrCodeBitmap = QrCodeGenerator.generate(url, 512),
-            serverUrl = url
+            qrCodeBitmap = QrCodeGenerator.generate(startedServer.pinGuard.qrUrl(url), 512),
+            serverUrl = url,
+            serverPin = startedServer.pinGuard.pin
         )
     }
 

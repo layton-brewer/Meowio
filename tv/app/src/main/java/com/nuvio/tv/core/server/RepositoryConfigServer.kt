@@ -16,6 +16,10 @@ class RepositoryConfigServer(
     port: Int = 8090
 ) : NanoHTTPD(port) {
 
+    /** The PIN the TV shows next to the QR code; every /api/ call must carry it. */
+    val pinGuard = LocalServerPinGuard()
+
+
     data class RepositoryInfo(
         val url: String,
         val name: String,
@@ -42,6 +46,7 @@ class RepositoryConfigServer(
     }
 
     override fun serve(session: IHTTPSession): Response {
+        pinGuard.refusal(session)?.let { return it }
         val uri = session.uri
         val method = session.method
 
@@ -56,7 +61,7 @@ class RepositoryConfigServer(
     }
 
     private fun serveWebPage(): Response {
-        return newFixedLengthResponse(Response.Status.OK, "text/html", RepositoryWebPage.getHtml(context))
+        return newFixedLengthResponse(Response.Status.OK, "text/html", pinGuard.injectInto(context, RepositoryWebPage.getHtml(context)))
     }
 
     private fun serveLogo(): Response {

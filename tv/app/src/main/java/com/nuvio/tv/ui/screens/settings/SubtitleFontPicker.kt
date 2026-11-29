@@ -150,6 +150,7 @@ internal fun SubtitleFontPickerDialog(
             QrCodeOverlay(
                 qrBitmap = importState.qrCodeBitmap,
                 serverUrl = importState.serverUrl,
+                pin = importState.serverPin,
                 instruction = importState.error ?: stringResource(R.string.sub_font_import_qr),
                 onClose = viewModel::stopImport
             )

@@ -234,6 +234,7 @@ fun EssentialAddonSetupScreen(
                 QrCodeOverlay(
                     qrBitmap = uiState.qrCodeBitmap,
                     serverUrl = uiState.serverUrl,
+                    pin = uiState.serverPin,
                     instruction = stringResource(R.string.addon_qr_addons_only_scan_instruction),
                     onClose = viewModel::stopQrMode,
                     hasPendingChange = uiState.pendingChange != null

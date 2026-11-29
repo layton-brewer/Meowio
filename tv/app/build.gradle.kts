@@ -247,7 +247,9 @@ android {
                 "proguard-rules.pro"
             )
 
-            buildConfigField("boolean", "IS_DEBUG_BUILD", "true")
+            // Debug settings and the supporter-tier preview only exist in development builds
+            // (-Pdebuggable=true); the shipped build hides them.
+            buildConfigField("boolean", "IS_DEBUG_BUILD", debuggableBuild.toString())
             buildConfigField("String", "SENTRY_ENVIRONMENT", buildConfigString("debug"))
 
             // Dev environment (from local.dev.properties)
