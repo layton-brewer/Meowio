@@ -1,6 +1,10 @@
 package com.nuvio.app.features.debrid
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
@@ -22,6 +26,8 @@ internal object RealDebridAccount {
     // new is added for it (playback of torrents already in the account still works).
     private const val MAX_PAGES = 50
     private const val SNAPSHOT_TTL_MS = 60 * 1000L
+    /** How old the account list may be when deciding to add (and maybe delete) a torrent. */
+    const val PRE_ADD_MAX_AGE_MS = 5 * 1000L
 
     internal data class Torrent(
         val id: String,
@@ -41,11 +47,16 @@ internal object RealDebridAccount {
     private var cached: Triple<String, Snapshot, Long>? = null
     private val hashLocks = mutableMapOf<String, Pair<Mutex, Int>>()
 
-    /** The whole account, or null when it could not be read completely. */
-    suspend fun snapshot(apiKey: String, forceRefresh: Boolean = false): Snapshot? {
+    /**
+     * The whole account, or null when it could not be read completely. [maxAgeMs] limits how old a
+     * remembered list may be: right before an add it is a few seconds, so a torrent the person just
+     * added elsewhere is seen.
+     */
+    suspend fun snapshot(apiKey: String, maxAgeMs: Long = SNAPSHOT_TTL_MS): Snapshot? {
         val now = Clock.System.now().toEpochMilliseconds()
-        if (!forceRefresh) {
-            mutex.withLock { cached?.takeIf { it.first == apiKey && it.third > now }?.let { return it.second } }
+        mutex.withLock {
+            cached?.takeIf { it.first == apiKey && it.third > now && it.third - SNAPSHOT_TTL_MS + maxAgeMs > now }
+                ?.let { return it.second }
         }
         val byHash = mutableMapOf<String, Torrent>()
         val ids = mutableSetOf<String>()
@@ -58,12 +69,20 @@ internal object RealDebridAccount {
                 return null
             }
             if (!response.isSuccessful) return null
-            val rows = response.body ?: return null
-            rows.forEach { row ->
-                val id = row.id?.takeIf { it.isNotBlank() } ?: return@forEach
+            // Read straight from the JSON: a row the typed model could not decode must still count,
+            // or the person's torrent would be missing from the list.
+            val rows = if (response.rawBody.isBlank()) {
+                JsonArray(emptyList()) // 204: no torrents on this page
+            } else {
+                runCatching { DebridApiJson.json.parseToJsonElement(response.rawBody) as? JsonArray }.getOrNull() ?: return null
+            }
+            for (element in rows) {
+                val row = element as? JsonObject ?: return null
+                fun text(key: String) = (row[key] as? JsonPrimitive)?.contentOrNull
+                val id = text("id")?.takeIf { it.isNotBlank() } ?: return null
                 ids += id
-                val hash = row.hash?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return@forEach
-                byHash[hash] = Torrent(id, row.status?.lowercase().orEmpty(), row.filename, row.bytes)
+                val hash = text("hash")?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: continue
+                byHash[hash] = Torrent(id, text("status")?.lowercase().orEmpty(), text("filename"), text("bytes")?.toLongOrNull())
             }
             if (rows.size < PAGE_SIZE) {
                 complete = true

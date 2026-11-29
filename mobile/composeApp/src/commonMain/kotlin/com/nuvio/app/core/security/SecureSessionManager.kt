@@ -88,6 +88,9 @@ internal class SecureSessionManager(
         @Volatile
         var unreadableAtLoad: Boolean = false
             private set
+
+        /** Reports the flag once, so a later real sign-out by the server is handled as one. */
+        fun consumeUnreadableAtLoad(): Boolean = unreadableAtLoad.also { unreadableAtLoad = false }
     }
 
     private fun decode(json: String): UserSession? =

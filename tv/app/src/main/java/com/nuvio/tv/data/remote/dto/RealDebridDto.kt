@@ -19,7 +19,8 @@ data class RealDebridTorrentInfoDto(
     @Json(name = "original_bytes") val originalBytes: Long? = null,
     @Json(name = "host") val host: String? = null,
     @Json(name = "split") val split: Int? = null,
-    @Json(name = "progress") val progress: Int? = null,
+    // Fractional while a torrent downloads.
+    @Json(name = "progress") val progress: Double? = null,
     @Json(name = "status") val status: String? = null,
     @Json(name = "files") val files: List<RealDebridTorrentFileDto>? = null,
     @Json(name = "links") val links: List<String>? = null

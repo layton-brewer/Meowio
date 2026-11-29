@@ -238,6 +238,14 @@ class RealDebridDirectDebridResolverTest {
         override suspend fun listTorrents(authorization: String, limit: Int, page: Int?) =
             Response.success(if (page == null || page == 1) accountTorrents else emptyList())
 
+        override suspend fun listTorrentsRaw(authorization: String, limit: Int, page: Int): Response<ResponseBody> {
+            val rows = if (page == 1) accountTorrents else emptyList()
+            val json = rows.joinToString(",", "[", "]") { row ->
+                "{\"id\":\"${row.id}\",\"hash\":\"${row.hash.orEmpty()}\",\"status\":\"${row.status.orEmpty()}\"}"
+            }
+            return Response.success(json.toResponseBody())
+        }
+
         override suspend fun startDeviceAuthorization(clientId: String, newCredentials: String) =
             Response.success(com.nuvio.tv.data.remote.dto.RealDebridDeviceCodeDto())
 

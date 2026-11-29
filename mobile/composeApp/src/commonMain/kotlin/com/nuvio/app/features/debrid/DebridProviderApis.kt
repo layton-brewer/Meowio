@@ -273,7 +273,8 @@ internal class RealDebridProviderApi(
         episode: Int?,
     ): DirectDebridResolveResult {
         // Nothing is added without the full account list: the add could hit the person's torrent.
-        val account = RealDebridAccount.snapshot(apiKey) ?: return DirectDebridResolveResult.Error
+        val account = RealDebridAccount.snapshot(apiKey, maxAgeMs = RealDebridAccount.PRE_ADD_MAX_AGE_MS)
+            ?: return DirectDebridResolveResult.Error
         account.byHash[hash]?.let { owned ->
             return resolveExisting(apiKey, owned.id, resolve, season, episode)
         }

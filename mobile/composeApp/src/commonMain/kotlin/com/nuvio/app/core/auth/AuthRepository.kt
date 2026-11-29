@@ -77,6 +77,7 @@ object AuthRepository {
                         val user = status.session.user
                         val userId = user?.id.orEmpty()
                         if (!validateRemoteSession(userId)) return@collect
+                        SecureSessionManager.consumeUnreadableAtLoad()
                         AuthStorage.loadString(KEY_KEPT_DATA_OWNER)?.let { keptFor ->
                             if (keptFor != userId) {
                                 // Data kept after a lost session belongs to another account.
@@ -95,7 +96,7 @@ object AuthRepository {
                         )
                     }
                     is SessionStatus.NotAuthenticated -> {
-                        if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION) && SecureSessionManager.unreadableAtLoad) {
+                        if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION) && SecureSessionManager.consumeUnreadableAtLoad()) {
                             keepDataAfterUnreadableSession()
                         } else if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION)) {
                             resetAfterLostSession()
@@ -137,6 +138,12 @@ object AuthRepository {
     @OptIn(ExperimentalUuidApi::class)
     fun signInAnonymously() {
         _error.value = null
+        // Data kept after a lost session belongs to that account, not to a guest.
+        if (AuthStorage.loadString(KEY_KEPT_DATA_OWNER) != null) {
+            runCatching { LocalAccountDataCleaner.wipe() }
+                .onFailure { log.e(it) { "Could not wipe the previous account's data" } }
+            AuthStorage.saveString(KEY_KEPT_DATA_OWNER, null)
+        }
         val userId = Uuid.random().toString()
         AuthStorage.saveAnonymousUserId(userId)
         _state.value = AuthState.Authenticated(

@@ -188,7 +188,8 @@ internal object RealDebridCacheProbe {
             var torrentId: String? = null
             try {
                 // Re-read under the hash lock: playback may have just kept this torrent.
-                val account = RealDebridAccount.snapshot(apiKey) ?: return@withHash null
+                val account = RealDebridAccount.snapshot(apiKey, maxAgeMs = RealDebridAccount.PRE_ADD_MAX_AGE_MS)
+                    ?: return@withHash null
                 if (hash in account.byHash) return@withHash null
                 val add = RealDebridApiClient.addMagnet(apiKey, "magnet:?xt=urn:btih:$hash")
                 val addedId = add.body?.id?.takeIf { add.isSuccessful && it.isNotBlank() } ?: return@withHash null

@@ -241,8 +241,9 @@ enum Debrid {
         private var held: Set<String> = []
         private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
-        func snapshot(_ bearer: String) -> RDSnapshot? {
-            guard let c = cached, c.bearer == bearer, c.until > Date() else { return nil }
+        func snapshot(_ bearer: String, maxAge: TimeInterval) -> RDSnapshot? {
+            guard let c = cached, c.bearer == bearer, c.until > Date(),
+                  c.until.addingTimeInterval(-60 + maxAge) > Date() else { return nil }
             return c.snapshot
         }
         func store(_ bearer: String, _ snapshot: RDSnapshot) {
@@ -275,8 +276,10 @@ enum Debrid {
     private static let rdNewStatuses: Set<String> = ["magnet_conversion", "waiting_files_selection"]
 
     /// Every torrent in the account, or nil when the list could not be read completely.
-    private static func rdSnapshot(_ bearer: String) async -> RDSnapshot? {
-        if let hit = await rdAccount.snapshot(bearer) { return hit }
+    /// [maxAge]: right before an add the list may be only a few seconds old, so a torrent just added
+    /// elsewhere is seen.
+    private static func rdSnapshot(_ bearer: String, maxAge: TimeInterval = 60) async -> RDSnapshot? {
+        if let hit = await rdAccount.snapshot(bearer, maxAge: maxAge) { return hit }
         var snapshot = RDSnapshot(byHash: [:], ids: [])
         // 50 pages of 1000. A bigger account counts as unreadable, so nothing new is added for it.
         for page in 1...50 {
@@ -290,7 +293,7 @@ enum Debrid {
                 rows = parsed
             }
             for row in rows {
-                guard let id = row["id"] as? String, !id.isEmpty else { continue }
+                guard let id = row["id"] as? String, !id.isEmpty else { return nil }
                 snapshot.ids.insert(id)
                 if let hash = (row["hash"] as? String)?.lowercased(), !hash.isEmpty {
                     snapshot.byHash[hash] = RDTorrent(id: id, status: (row["status"] as? String ?? "").lowercased())
@@ -366,7 +369,7 @@ enum Debrid {
 
     private static func rdProbeLocked(_ hash: String, bearer: String) async -> Bool? {
         // Re-read under the lock: playback may have just kept this torrent.
-        guard let account = await rdSnapshot(bearer), account.byHash[hash] == nil,
+        guard let account = await rdSnapshot(bearer, maxAge: 5), account.byHash[hash] == nil,
               let (added, _) = try? await send(form("\(rd)/torrents/addMagnet", ["magnet": "magnet:?xt=urn:btih:\(hash)"], bearer: bearer)),
               let id = (added as? [String: Any])?["id"] as? String, !account.ids.contains(id),
               let (first, _) = try? await send(get("\(rd)/torrents/info/\(id)", bearer: bearer)),
@@ -396,7 +399,7 @@ enum Debrid {
 
     private static func realDebridLocked(hash: String, magnet: String, stream: StreamItem, season: Int?, episode: Int?, key: String) async throws -> URL {
         // Nothing is added without the full account list: the add could hit the user's torrent.
-        guard let account = await rdSnapshot(key) else { throw Failure.network }
+        guard let account = await rdSnapshot(key, maxAge: 5) else { throw Failure.network }
         if let owned = account.byHash[hash] {
             return try await rdExisting(id: owned.id, stream: stream, season: season, episode: episode, key: key)
         }

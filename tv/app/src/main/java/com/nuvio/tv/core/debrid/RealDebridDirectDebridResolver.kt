@@ -54,7 +54,8 @@ class RealDebridDirectDebridResolver @Inject constructor(
         episode: Int?
     ): DirectDebridResolveResult {
         // Nothing is added without the full account list: the add could hit the person's torrent.
-        val snapshot = account.snapshot(authorization) ?: return DirectDebridResolveResult.Error
+        val snapshot = account.snapshot(authorization, maxAgeMs = RealDebridAccountGuard.PRE_ADD_MAX_AGE_MS)
+            ?: return DirectDebridResolveResult.Error
         snapshot.byHash[hash]?.let { owned ->
             return resolveExisting(authorization, owned.id, resolve, season, episode)
         }

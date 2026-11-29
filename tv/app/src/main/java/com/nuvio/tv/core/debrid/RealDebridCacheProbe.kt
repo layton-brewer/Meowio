@@ -82,7 +82,8 @@ class RealDebridCacheProbe @Inject constructor(
             var torrentId: String? = null
             try {
                 // Re-read under the hash lock: playback may have just kept this torrent.
-                val snapshot = account.snapshot(auth) ?: return@withHash null
+                val snapshot = account.snapshot(auth, maxAgeMs = RealDebridAccountGuard.PRE_ADD_MAX_AGE_MS)
+                    ?: return@withHash null
                 if (hash in snapshot.byHash) return@withHash null
                 val add = api.addMagnet(auth, "magnet:?xt=urn:btih:$hash")
                 val addedId = add.body()?.id?.takeIf { add.isSuccessful && it.isNotBlank() } ?: return@withHash null

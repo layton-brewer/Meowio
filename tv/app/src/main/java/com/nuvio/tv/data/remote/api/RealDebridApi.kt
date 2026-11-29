@@ -65,6 +65,14 @@ interface RealDebridApi {
         @Query("page") page: Int? = null
     ): Response<List<RealDebridTorrentInfoDto>>
 
+    /** The same list as raw JSON, so one row that does not decode cannot hide the others. */
+    @GET("torrents")
+    suspend fun listTorrentsRaw(
+        @Header("Authorization") authorization: String,
+        @Query("limit") limit: Int,
+        @Query("page") page: Int
+    ): Response<ResponseBody>
+
     @GET("https://api.real-debrid.com/oauth/v2/device/code")
     suspend fun startDeviceAuthorization(
         @Query("client_id") clientId: String = RealDebridAuth.OPEN_SOURCE_CLIENT_ID,

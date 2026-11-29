@@ -313,6 +313,8 @@ object ProfileSettingsSync {
             if (incoming.changes.isEmpty()) {
                 CrossDeviceSettingsSync.saveState(profileId, incoming.merged)
             } else {
+                // Also called from inside a pull, which has set this flag itself.
+                val wasApplying = isApplyingRemoteBlob
                 isApplyingRemoteBlob = true
                 try {
                     applyRemoteBlob(blob.copy(features = blob.features.withCrossDevice(incoming.changes)))
@@ -320,7 +322,7 @@ object ProfileSettingsSync {
                     CrossDeviceSettingsSync.settle(profileId, toPush.features.crossDeviceFeatures(), incoming.merged)
                     skipNextPushSignature = currentObservedStateSignature()
                 } finally {
-                    isApplyingRemoteBlob = false
+                    isApplyingRemoteBlob = wasApplying
                 }
             }
         }
