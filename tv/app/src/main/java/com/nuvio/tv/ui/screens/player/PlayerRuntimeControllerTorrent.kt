@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
+import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.R
 import com.nuvio.tv.core.torrent.TorrentState
 import com.nuvio.tv.core.torrent.torrentInitialLoadingProgress
@@ -18,6 +19,7 @@ internal suspend fun PlayerRuntimeController.startTorrentStream(
     filename: String? = null,
     trackers: List<String> = emptyList()
 ): String {
+    check(BuildConfig.FEATURE_P2P_ENABLED) { "Peer-to-peer streaming is not available in this build" }
     isTorrentStream = true
     currentInfoHash = infoHash
     currentFileIdx = fileIdx
@@ -184,6 +186,14 @@ internal fun PlayerRuntimeController.launchTorrentSourceStream(
     loadSavedProgress: Boolean
 ) {
     torrentStreamJob?.cancel()
+    if (!BuildConfig.FEATURE_P2P_ENABLED) {
+        // This build never runs the torrent engine: move on to another source, or say why.
+        val message = context.getString(R.string.player_error_failed_start_torrent, "peer-to-peer is off in this build")
+        if (!tryFailoverToNextSource(message)) {
+            _uiState.update { it.copy(error = message, showLoadingOverlay = false, loadingProgress = null) }
+        }
+        return
+    }
     torrentStreamJob = scope.launch {
         try {
             observeTorrentState()

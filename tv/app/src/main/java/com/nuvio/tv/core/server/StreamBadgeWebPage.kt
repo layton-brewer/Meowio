@@ -252,7 +252,7 @@ function showBadgePreview(importItem){
 async function importBadges(){
   statusBox.textContent=labels.importing;
   statusBox.className='status';
-  const res=await fetch('/api/badges/import',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({sourceUrl:badgeSource.value})});
+  const res=await fetch('/api/badges/import',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({sourceUrl:badgeSource.value})}).catch(()=>({ok:false,json:async()=>({})}));
   const body=await res.json().catch(()=>({error:labels.importError}));
   if(res.ok){
     streamBadgeRules=normalizeBadgeRules(body.streamBadgeRules||{imports:[]});
@@ -265,7 +265,7 @@ async function importBadges(){
   }
 }
 async function setActiveBadge(sourceUrl){
-  const res=await fetch('/api/badges/active',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({sourceUrl})});
+  const res=await fetch('/api/badges/active',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({sourceUrl})}).catch(()=>({ok:false,json:async()=>({})}));
   const body=await res.json().catch(()=>({error:labels.saveError}));
   if(res.ok){
     streamBadgeRules=normalizeBadgeRules(body.streamBadgeRules||streamBadgeRules);
@@ -278,7 +278,7 @@ async function setActiveBadge(sourceUrl){
   }
 }
 async function deleteBadge(sourceUrl){
-  const res=await fetch('/api/badges/delete',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({sourceUrl})});
+  const res=await fetch('/api/badges/delete',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({sourceUrl})}).catch(()=>({ok:false,json:async()=>({})}));
   const body=await res.json().catch(()=>({error:labels.saveError}));
   if(res.ok){
     streamBadgeRules=normalizeBadgeRules(body.streamBadgeRules||{imports:[]});
@@ -294,7 +294,7 @@ async function saveBadgePlacement(nextPlacement){
   const previousPlacement=badgePlacement;
   badgePlacement=normalizeBadgePlacement(nextPlacement);
   renderBadgePlacement();
-  const res=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({badgePlacement})});
+  const res=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({badgePlacement})}).catch(()=>({ok:false,json:async()=>({})}));
   const body=await res.json().catch(()=>({error:labels.saveError}));
   if(res.ok){
     statusBox.textContent=labels.saved;

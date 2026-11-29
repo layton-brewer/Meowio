@@ -31,18 +31,27 @@ class KeystoreSessionManager(
         val sealed = SecretCipher.seal(json)
         if (!SecretCipher.isSealed(sealed)) {
             // No usable Keystore on this device: keep the old behaviour so sign-in still works.
-            legacy.saveSession(session)
+            saveToLegacy(session)
             return
         }
         val written = withContext(Dispatchers.IO) {
             preferences.edit().putString(SESSION_KEY, sealed).commit()
         }
         if (!written) {
-            legacy.saveSession(session)
+            saveToLegacy(session)
             return
         }
         // A plain copy left in the old store (from a failed move) would outlive this session; drop it.
         runCatching { legacy.deleteSession() }
+    }
+
+    /**
+     * Saves to the plain store and drops any older encrypted copy: [loadSession] reads the encrypted
+     * copy first, and its refresh token is already spent, which would sign the user out.
+     */
+    private suspend fun saveToLegacy(session: UserSession) {
+        withContext(Dispatchers.IO) { runCatching { preferences.edit().remove(SESSION_KEY).commit() } }
+        legacy.saveSession(session)
     }
 
     override suspend fun loadSession(): UserSession? {
