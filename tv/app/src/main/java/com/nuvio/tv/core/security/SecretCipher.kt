@@ -28,6 +28,19 @@ object SecretCipher {
     @Volatile
     private var cachedKey: SecretKey? = null
 
+    /**
+     * Values already opened, by their stored form. Settings flows read the same keys on every
+     * change (often on the main thread), and each Keystore call is a round trip to a system service.
+     */
+    private val opened = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun remember(stored: String, plain: String) {
+        if (opened.size >= MAX_OPENED) opened.clear()
+        opened[stored] = plain
+    }
+
+    private const val MAX_OPENED = 64
+
     fun isSealed(stored: String?): Boolean = stored?.startsWith(PREFIX) == true
 
     /**
@@ -55,6 +68,7 @@ object SecretCipher {
      */
     fun open(stored: String?): String? {
         if (stored == null || !isSealed(stored)) return stored
+        opened[stored]?.let { return it }
         return try {
             val body = stored.removePrefix(PREFIX)
             val parts = body.split('.', limit = 2)
@@ -62,7 +76,7 @@ object SecretCipher {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, decode(parts[0])))
             cipher.updateAAD(AAD)
-            cipher.doFinal(decode(parts[1])).toString(Charsets.UTF_8)
+            cipher.doFinal(decode(parts[1])).toString(Charsets.UTF_8).also { remember(stored, it) }
         } catch (error: Exception) {
             Log.w(TAG, "Could not open a stored secret", error)
             null

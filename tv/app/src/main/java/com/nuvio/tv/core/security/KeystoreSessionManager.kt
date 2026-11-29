@@ -34,9 +34,15 @@ class KeystoreSessionManager(
             legacy.saveSession(session)
             return
         }
-        withContext(Dispatchers.IO) {
+        val written = withContext(Dispatchers.IO) {
             preferences.edit().putString(SESSION_KEY, sealed).commit()
         }
+        if (!written) {
+            legacy.saveSession(session)
+            return
+        }
+        // A plain copy left in the old store (from a failed move) would outlive this session; drop it.
+        runCatching { legacy.deleteSession() }
     }
 
     override suspend fun loadSession(): UserSession? {
