@@ -1,5 +1,7 @@
 package com.nuvio.app.features.livetv
 
+import com.nuvio.app.core.security.SecretCipher
+import com.nuvio.app.core.security.readSecret
 import com.nuvio.app.core.storage.ProfileScopedKey
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -36,15 +38,26 @@ import platform.Foundation.NSUserDefaults
 import platform.Foundation.currentLocale
 
 internal actual object LiveTvPlatformStorage {
-    actual fun load(key: String): String? =
-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of("live_tv_$key"))
+    // VPN profiles (WireGuard private keys, proxy logins), playlists with Xtream logins and the AI key
+    // are sealed with the Keychain-held key. Plain values from older versions are sealed on first read.
+    private val secretKeys = setOf("vpn", "sources", "ai_api_key")
+
+    actual fun load(key: String): String? {
+        val scopedKey = ProfileScopedKey.of("live_tv_$key")
+        val stored = NSUserDefaults.standardUserDefaults.stringForKey(scopedKey)
+        if (key !in secretKeys) return stored
+        return readSecret(stored) { sealed ->
+            NSUserDefaults.standardUserDefaults.setObject(sealed, forKey = scopedKey)
+        }
+    }
 
     actual fun save(key: String, value: String?) {
         val scopedKey = ProfileScopedKey.of("live_tv_$key")
         if (value == null) {
             NSUserDefaults.standardUserDefaults.removeObjectForKey(scopedKey)
         } else {
-            NSUserDefaults.standardUserDefaults.setObject(value, forKey = scopedKey)
+            val stored = if (key in secretKeys) SecretCipher.seal(value) else value
+            NSUserDefaults.standardUserDefaults.setObject(stored, forKey = scopedKey)
         }
     }
 }

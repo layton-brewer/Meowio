@@ -71,6 +71,18 @@ internal actual object PlatformLocalAccountDataCleaner {
         "collections_payload",
     )
 
+    // Swept by prefix for every profile, so no provider key, flag or pending sign-in is missed:
+    // debrid keys and settings, TMDB key and settings, Live TV sources, VPN and AI key.
+    private val accountKeyPrefixes = listOf(
+        "stream_link_",
+        "cw_enrichment_cache_",
+        "debrid_",
+        "tmdb_",
+        "live_tv_",
+        "introdb_api_key",
+        "animeskip_",
+    )
+
     actual fun wipe() {
         val defaults = NSUserDefaults.standardUserDefaults
 
@@ -90,10 +102,7 @@ internal actual object PlatformLocalAccountDataCleaner {
 
         for (key in defaults.dictionaryRepresentation().keys) {
             val keyString = key as? String ?: continue
-            if (
-                keyString.startsWith("stream_link_") ||
-                keyString.startsWith("cw_enrichment_cache_")
-            ) {
+            if (accountKeyPrefixes.any(keyString::startsWith)) {
                 defaults.removeObjectForKey(keyString)
             }
         }

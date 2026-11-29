@@ -19,6 +19,7 @@ import com.nuvio.app.features.home.HomeRepository
 import com.nuvio.app.core.ui.CardDepthStyleRepository
 import com.nuvio.app.core.ui.PosterCardStyleRepository
 import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.library.LibraryStorage
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
@@ -34,8 +35,10 @@ import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.watched.WatchedRepository
+import com.nuvio.app.features.watched.WatchedStorage
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import com.nuvio.app.features.watchprogress.WatchProgressStorage
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CoroutineScope
@@ -300,6 +303,7 @@ object ProfileRepository {
     }
 
     suspend fun deleteProfile(profileIndex: Int) {
+        val wasActive = activeProfileIndex == profileIndex
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
             ProfilePinCacheStorage.removePayload(profileIndex)
@@ -312,6 +316,7 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
+            afterProfileDeleted(profileIndex, wasActive)
             return
         }
         try {
@@ -322,10 +327,28 @@ object ProfileRepository {
             SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
             ServerRepository.removeProfile(profileIndex)
             pullProfiles()
+            afterProfileDeleted(profileIndex, wasActive)
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
             log.e(e) { "Failed to delete profile $profileIndex" }
         }
+    }
+
+    /**
+     * A new profile takes the lowest free slot, so a deleted profile's tracker sign-ins and local
+     * progress, library and watched marks must go with it, or the next profile inherits them.
+     * When the open profile was deleted, every repository is switched to the one now active before
+     * anything can write the old profile's state under the new slot.
+     */
+    private fun afterProfileDeleted(profileIndex: Int, wasActive: Boolean) {
+        ensureTrackingProvidersRegistered()
+        TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
+        ProfilePinCacheStorage.removePayload(profileIndex)
+        runCatching { WatchProgressStorage.savePayload(profileIndex, "") }
+        runCatching { LibraryStorage.savePayload(profileIndex, "") }
+        runCatching { WatchedStorage.savePayload(profileIndex, "") }
+        val active = _state.value.activeProfile?.profileIndex ?: return
+        if (wasActive && active != profileIndex) selectProfile(active)
     }
 
     suspend fun verifyPin(profileIndex: Int, pin: String): PinVerifyResult {

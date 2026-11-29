@@ -17,6 +17,8 @@ internal actual object PlatformLocalAccountDataCleaner {
         "nuvio_theme_settings",
         "nuvio_poster_card_style",
         "nuvio_debrid_settings",
+        "nuvio_tmdb_settings",
+        "nuvio_live_tv",
         "nuvio_mdblist_settings",
         "nuvio_mdblist_auth",
         "nuvio_mdblist_sync",
