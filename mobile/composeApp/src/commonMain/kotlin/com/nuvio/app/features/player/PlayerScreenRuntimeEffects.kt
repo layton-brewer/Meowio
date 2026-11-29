@@ -958,8 +958,13 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         playerSettingsUiState.nextEpisodeThresholdMinutesBeforeEnd,
         playerSettingsUiState.streamAutoPlayNextEpisodeEnabled,
         nextEpisodeCardDismissed,
+        // Also re-checked when an auto-play attempt ends: once the episode has ended the snapshot
+        // no longer changes, so this is the only thing that can start the next attempt.
+        nextEpisodeAutoPlaySearching,
+        nextEpisodeAutoPlayCountdown,
     ) {
-        val shouldShow = nextEpisodeInfo != null && !nextEpisodeCardDismissed && isAtNextEpisodeThreshold()
+        val shouldShow = nextEpisodeInfo != null && !nextEpisodeCardDismissed &&
+            (isAtNextEpisodeThreshold() || isNextEpisodeCardHeldAtEnd())
         if (nextEpisodeAutoPlayAutomatic &&
             (!shouldShow || !playerSettingsUiState.streamAutoPlayNextEpisodeEnabled)
         ) {
@@ -968,18 +973,29 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (shouldShow && !showNextEpisodeCard) {
             showNextEpisodeCard = true
             nextEpisodeAutoAdvanceHandled = false
+            nextEpisodeAutoAdvanceRetries = 0
         } else if (!shouldShow) {
             showNextEpisodeCard = false
             nextEpisodeAutoAdvanceHandled = false
+            nextEpisodeAutoAdvanceRetries = 0
         }
-        // The card shows when the credits begin; auto-play switches only once they have finished.
-        if (shouldShow && !nextEpisodeAutoAdvanceHandled && isAtNextEpisodeAutoAdvancePoint() &&
+        val autoPlayReady = shouldShow && isAtNextEpisodeAutoAdvancePoint() &&
             playerSettingsUiState.streamAutoPlayNextEpisodeEnabled && nextEpisodeInfo?.hasAired == true &&
-            !isPartyControlLocked && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null
-        ) {
+            !isPartyControlLocked && !nextEpisodeAutoPlaySearching && nextEpisodeAutoPlayCountdown == null &&
+            nextEpisodeAutoPlayJob?.isActive != true
+        // An earlier attempt that ended without switching (the player was briefly buffering or
+        // reported an error at the very end, the search came back while the episode was ending)
+        // tries again once the episode has ended, like Android TV, instead of leaving the card
+        // waiting for a tap.
+        val retryAtEnd = nextEpisodeAutoAdvanceHandled && playbackSnapshot.isEnded &&
+            nextEpisodeAutoAdvanceRetries < NEXT_EPISODE_AUTO_ADVANCE_MAX_RETRIES
+        // The card shows when the credits begin; auto-play switches only once they have finished.
+        if (autoPlayReady && (!nextEpisodeAutoAdvanceHandled || retryAtEnd)) {
+            if (nextEpisodeAutoAdvanceHandled) nextEpisodeAutoAdvanceRetries += 1
             nextEpisodeAutoAdvanceHandled = true
             if (SleepTimer.consumeEndOfEpisode()) {
                 // Sleep timer: stop here instead of rolling into the next episode.
+                nextEpisodeAutoAdvanceRetries = NEXT_EPISODE_AUTO_ADVANCE_MAX_RETRIES
                 pauseForSleepTimer()
             } else {
                 playNextEpisode(automatic = true)

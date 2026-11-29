@@ -205,6 +205,18 @@ object CloudLibraryRepository {
         val result = store.resolvePlayback(item, file)
         if (result is CloudLibraryPlaybackResult.Success) {
             rememberResolvedPlaybackUrl(item = item, file = file, url = result.url)
+            return result
+        }
+        if (result !is CloudLibraryPlaybackResult.Failed) return result
+        // The service refused this file (Real-Debrid "infringing file", a dead hoster link...):
+        // quietly play another copy of the same episode or movie from the cloud library instead.
+        // Nothing in the account is changed; the copies are only read and unrestricted.
+        for (alternate in CloudLibraryAlternates.find(_uiState.value.items, item, file)) {
+            val retry = store.resolvePlayback(alternate.item, alternate.file)
+            if (retry is CloudLibraryPlaybackResult.Success) {
+                rememberResolvedPlaybackUrl(item = alternate.item, file = alternate.file, url = retry.url)
+                return retry
+            }
         }
         return result
     }
