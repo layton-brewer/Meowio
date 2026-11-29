@@ -298,17 +298,16 @@ jobs:
           cat > notes.md <<'NOTES'
           ## What's new in @@VERSION@@
 
-          - Settings now match across Android TV, phones, Apple TV and desktop: autoplay and failover, languages, Skip Intro, debrid filters, stream badges, TMDB and MDBList options, theme and more follow the newest change made on any device. Screen and hardware settings stay per device.
-          - The next episode starts by itself at the end again on phones, iPhone, iPad and Mac.
-          - When Real-Debrid refuses a cloud file (for example after a copyright claim), another copy of the same episode or movie in your cloud library plays instead, and the message says why. Nothing in your account is changed.
-          - Privacy: crash reports no longer contain add-on addresses, which can hold debrid keys. Signing out now removes debrid, TMDB, IntroDB and Live TV keys from the device, and deleting a profile removes its Trakt, Simkl and MDBList sign-ins and watch data.
-          - Add-on links (stremio:// and nuvio://) now fill in the add-on on the Add-ons page for you to install, instead of installing it straight away.
-          - Live TV VPN settings, playlists and logins are stored encrypted on phones and iPhone. On Android TV, Live TV logins are only sent over checked connections.
-          - Switching profiles no longer signs Trakt or MDBList out or mixes one profile's Trakt progress and library into another. Pausing near the end no longer marks an item watched on Trakt.
-          - Player: picking a source before playback resumes keeps your place; on Android TV the chosen audio track survives a player restart, Sync by line works with MPV, and a subtitle delay no longer carries into the next episode.
-          - Android TV setup pages fail safely on a wrong or cancelled PIN, and wrong PINs offline on phones lock the profile for a while.
-          - Fixes for Android TV crashes on devices without a browser and when a title has no name.
-          - The Download dialog shows every season and file size on desktop, Mac, phone and iPad: the choices wrap onto more lines instead of scrolling sideways.
+          - Debrid safety: Meowio can no longer change or delete a torrent that is already in your Real-Debrid account, on any device. It checks your whole account first, only ever removes a test torrent it added itself moments earlier, and leaves anything you were downloading alone. Torrents already in your account play the episode you picked instead of the first file of a pack.
+          - On Apple TV, TorBox only adds a torrent when it is already cached, so nothing starts downloading in your account.
+          - Cloud library: another copy is only played when Real-Debrid refuses a file for good, and never a sample, extra, trailer or a different show with the same name.
+          - Settings sync: signing out, switching accounts or deleting a profile no longer brings old settings back over your other devices. Two phones, two computers or two Android TVs no longer undo each other's changes. Choosing Manual source selection on Apple TV now carries over as Manual everywhere, and an Apple TV change made offline is sent once it is back online.
+          - Being signed out by the server (rather than signing out yourself) keeps your Live TV playlists, VPN and debrid keys on the device for when you sign back in with the same account. A phone whose saved sign-in cannot be read (for example after moving to a new phone) no longer erases local data.
+          - A brief encryption hiccup can no longer erase a saved debrid or MDBList key or remove it from your other devices. Android TV keeps MDBList and media server sign-ins through such a hiccup.
+          - Live TV playlists and the VPN proxy are now stored encrypted on Apple TV and Android TV, and older Live TV logins on Android phones are encrypted the first time they are read.
+          - Trakt and MDBList stay signed in when you switch profiles during a sign-in refresh, and a Trakt sign-in started on another profile finishes for that profile.
+          - Autoplay: a next-episode attempt that cannot switch no longer repeats every few seconds, and dragging the timeline at the end cancels the countdown again.
+          - Offline PIN lockouts on phones last at most an hour, even if the clock changes.
 
           ## Download
 

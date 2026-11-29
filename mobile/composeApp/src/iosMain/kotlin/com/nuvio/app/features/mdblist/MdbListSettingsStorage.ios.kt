@@ -138,7 +138,8 @@ actual object MdbListSettingsStorage {
     }
 
     actual fun replaceFromSyncPayload(payload: JsonObject) {
-        syncKeys.forEach { key ->
+        // The API key stays as stored unless the payload carries one (never decrypted on a pull).
+        syncKeys.filterNot { it == apiKey }.forEach { key ->
             NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
         }
 

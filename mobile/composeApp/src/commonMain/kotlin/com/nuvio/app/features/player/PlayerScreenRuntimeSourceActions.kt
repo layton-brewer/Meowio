@@ -563,6 +563,8 @@ internal const val NEXT_EPISODE_AUTO_ADVANCE_MAX_RETRIES = 2
  */
 internal fun PlayerScreenRuntime.isNextEpisodeCardHeldAtEnd(): Boolean =
     playbackSnapshotKey == activePlaybackKey && playbackSnapshot.isEnded && initialSeekApplied &&
+        // Dragging the timeline back cancels auto-play, as before the episode ended.
+        !isScrubbingTimeline &&
         errorMessage == null && !com.nuvio.app.features.watching.domain.isShortPlaceholderDuration(playbackSnapshot.durationMs)
 
 internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
@@ -579,7 +581,8 @@ internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
                 !nextEpisodeCardDismissed && (isAtNextEpisodeThreshold() || isNextEpisodeCardHeldAtEnd())
             ))
     if (!isCurrentRequest()) return
-    if (automatic) {
+    // Retries of the same episode are not more episodes in a row.
+    if (automatic && nextEpisodeAutoAdvanceRetries == 0) {
         // "Are you still watching?": after enough auto-played episodes in a row, wait for the viewer.
         if (StillWatching.interceptAutoPlay(onContinue = {
                 playerController?.play()

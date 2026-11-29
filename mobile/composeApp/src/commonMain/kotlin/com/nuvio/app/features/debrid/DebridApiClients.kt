@@ -354,10 +354,10 @@ internal object RealDebridApiClient {
         )
 
     /** Every torrent in the account, newest first (one page; RD allows up to 5000). */
-    suspend fun listTorrents(apiKey: String, limit: Int = 1000): DebridApiResponse<List<RealDebridTorrentInfoDto>> {
+    suspend fun listTorrents(apiKey: String, limit: Int = 1000, page: Int? = null): DebridApiResponse<List<RealDebridTorrentInfoDto>> {
         val response = request<Unit>(
             method = "GET",
-            url = "$BASE_URL/torrents?${queryString("limit" to limit.toString())}",
+            url = "$BASE_URL/torrents?${queryString("limit" to limit.toString(), "page" to page?.toString())}",
             apiKey = apiKey,
             // A big account's list is several MB; cut off at the usual 1 MB it read as an empty list.
             maxResponseBodyBytes = TORRENT_LIST_MAX_BYTES,

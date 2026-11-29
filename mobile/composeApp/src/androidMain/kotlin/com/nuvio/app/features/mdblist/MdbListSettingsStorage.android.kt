@@ -152,8 +152,9 @@ actual object MdbListSettingsStorage {
     }
 
     actual fun replaceFromSyncPayload(payload: JsonObject) {
+        // The API key stays as stored unless the payload carries one (never decrypted on a pull).
         preferences?.edit()?.apply {
-            syncKeys.forEach { remove(ProfileScopedKey.of(it)) }
+            syncKeys.filterNot { it == apiKey }.forEach { remove(ProfileScopedKey.of(it)) }
         }?.apply()
 
         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)

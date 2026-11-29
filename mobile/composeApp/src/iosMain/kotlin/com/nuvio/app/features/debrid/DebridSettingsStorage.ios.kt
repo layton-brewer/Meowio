@@ -71,6 +71,11 @@ actual object DebridSettingsStorage {
         return readSecret(loadString(key)) { sealed -> saveString(key, sealed) }
     }
 
+    actual fun hasUnreadableProviderApiKey(providerId: String): Boolean {
+        val stored = loadString(providerApiKeyKey(providerId))
+        return !stored.isNullOrBlank() && SecretCipher.isSealed(stored) && SecretCipher.open(stored) == null
+    }
+
     actual fun saveProviderApiKey(providerId: String, apiKey: String) {
         saveString(providerApiKeyKey(providerId), SecretCipher.seal(apiKey))
     }
@@ -217,13 +222,16 @@ actual object DebridSettingsStorage {
     }
 
     actual fun replaceFromSyncPayload(payload: JsonObject) {
-        syncKeys().forEach { key ->
+        val providerKeys = DebridProviders.all().map { providerApiKeyKey(it.id) }.toSet()
+        syncKeys().filterNot { it in providerKeys }.forEach { key ->
             NSUserDefaults.standardUserDefaults.removeObjectForKey(ProfileScopedKey.of(key))
         }
 
         payload.decodeSyncBoolean(enabledKey)?.let(::saveEnabled)
         payload.decodeSyncBoolean(cloudLibraryEnabledKey)?.let(::saveCloudLibraryEnabled)
         payload.decodeSyncString(preferredResolverProviderIdKey)?.let(::savePreferredResolverProviderId)
+        // Keys are left as stored unless the payload carries one: a settings pull never reads,
+        // decrypts or rewrites them, so a decrypt hiccup cannot erase a key.
         DebridProviders.all().forEach { provider ->
             payload.decodeSyncString(providerApiKeyKey(provider.id))?.let { apiKey ->
                 saveProviderApiKey(provider.id, apiKey)

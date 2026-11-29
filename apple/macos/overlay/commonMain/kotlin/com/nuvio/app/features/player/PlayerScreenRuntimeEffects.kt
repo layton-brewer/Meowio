@@ -1043,12 +1043,17 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         }
         if (shouldShow && !showNextEpisodeCard) {
             showNextEpisodeCard = true
-            nextEpisodeAutoAdvanceHandled = false
-            nextEpisodeAutoAdvanceRetries = 0
+            // An attempt that picked a stream but did not switch hides the card itself: that is
+            // the same card, so its retries keep counting instead of starting over every time.
+            if (nextEpisodeAutoAdvanceVideoId != nextEpisodeInfo?.videoId) {
+                nextEpisodeAutoAdvanceHandled = false
+                nextEpisodeAutoAdvanceRetries = 0
+            }
         } else if (!shouldShow) {
             showNextEpisodeCard = false
             nextEpisodeAutoAdvanceHandled = false
             nextEpisodeAutoAdvanceRetries = 0
+            nextEpisodeAutoAdvanceVideoId = null
         }
         val autoPlayReady = shouldShow && isAtNextEpisodeAutoAdvancePoint() &&
             playerSettingsUiState.streamAutoPlayNextEpisodeEnabled && nextEpisodeInfo?.hasAired == true &&
@@ -1064,6 +1069,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         if (autoPlayReady && (!nextEpisodeAutoAdvanceHandled || retryAtEnd)) {
             if (nextEpisodeAutoAdvanceHandled) nextEpisodeAutoAdvanceRetries += 1
             nextEpisodeAutoAdvanceHandled = true
+            nextEpisodeAutoAdvanceVideoId = nextEpisodeInfo?.videoId
             if (SleepTimer.consumeEndOfEpisode()) {
                 // Sleep timer: stop here instead of rolling into the next episode.
                 nextEpisodeAutoAdvanceRetries = NEXT_EPISODE_AUTO_ADVANCE_MAX_RETRIES

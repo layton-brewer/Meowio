@@ -14,7 +14,7 @@ enum Debrid {
         let magnet = "magnet:?xt=urn:btih:\(hash)"
         switch service {
         case .none: throw Failure.badKey
-        case .realDebrid: return try await realDebrid(magnet: magnet, stream: stream, season: season, episode: episode, key: try await rdBearer(token))
+        case .realDebrid: return try await realDebrid(hash: hash, magnet: magnet, stream: stream, season: season, episode: episode, key: try await rdBearer(token))
         case .torbox: return try await torbox(hash: hash, magnet: magnet, stream: stream, season: season, episode: episode, key: token)
         case .premiumize: return try await premiumize(magnet: magnet, stream: stream, season: season, episode: episode, key: token)
         }
@@ -133,6 +133,7 @@ enum Debrid {
         var id: Int
         var path: String
         var size: Int64
+        var selected: Bool = false
     }
 
     /// The torrent's file for this title: the add-on's file index when it names a video, otherwise the episode
@@ -224,22 +225,128 @@ enum Debrid {
         return token
     }
 
+    // MARK: Real-Debrid account safety
+    //
+    // Adding a magnet that is already in the account hands back that same torrent, so every add, select
+    // and delete first checks the whole account. A hash in the account (any state) is only ever read:
+    // never added, selected or deleted. Without a complete list nothing is added. A torrent is deleted
+    // only when this app created it moments ago and it did not resolve. Work on one hash runs one at a
+    // time, so a cache check can never delete a torrent that playback just kept.
+
+    private struct RDTorrent { var id: String; var status: String }
+    private struct RDSnapshot { var byHash: [String: RDTorrent]; var ids: Set<String> }
+
+    private actor RDAccount {
+        private var cached: (bearer: String, snapshot: RDSnapshot, until: Date)?
+        private var held: Set<String> = []
+        private var waiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+        func snapshot(_ bearer: String, maxAge: TimeInterval) -> RDSnapshot? {
+            guard let c = cached, c.bearer == bearer, c.until > Date(),
+                  c.until.addingTimeInterval(-60 + maxAge) > Date() else { return nil }
+            return c.snapshot
+        }
+        func store(_ bearer: String, _ snapshot: RDSnapshot) {
+            cached = (bearer, snapshot, Date().addingTimeInterval(60))
+        }
+        func remember(_ bearer: String, hash: String, torrent: RDTorrent) {
+            guard var c = cached, c.bearer == bearer else { return }
+            c.snapshot.byHash[hash] = torrent
+            c.snapshot.ids.insert(torrent.id)
+            cached = c
+        }
+        func acquire(_ key: String) async {
+            if held.contains(key) {
+                await withCheckedContinuation { waiters[key, default: []].append($0) }
+            } else {
+                held.insert(key)
+            }
+        }
+        func release(_ key: String) {
+            if var list = waiters[key], !list.isEmpty {
+                let next = list.removeFirst()
+                waiters[key] = list.isEmpty ? nil : list
+                next.resume() // the lock passes straight to the next waiter
+            } else {
+                held.remove(key)
+            }
+        }
+    }
+    private static let rdAccount = RDAccount()
+    private static let rdNewStatuses: Set<String> = ["magnet_conversion", "waiting_files_selection"]
+
+    /// Every torrent in the account, or nil when the list could not be read completely.
+    /// [maxAge]: right before an add the list may be only a few seconds old, so a torrent just added
+    /// elsewhere is seen.
+    private static func rdSnapshot(_ bearer: String, maxAge: TimeInterval = 60) async -> RDSnapshot? {
+        if let hit = await rdAccount.snapshot(bearer, maxAge: maxAge) { return hit }
+        var snapshot = RDSnapshot(byHash: [:], ids: [])
+        // 50 pages of 1000. A bigger account counts as unreadable, so nothing new is added for it.
+        for page in 1...50 {
+            guard let (list, status) = try? await send(get("\(rd)/torrents?limit=1000&page=\(page)", bearer: bearer)),
+                  (200..<300).contains(status) else { return nil }
+            let rows: [[String: Any]]
+            if status == 204 {
+                rows = []
+            } else {
+                guard let parsed = list as? [[String: Any]] else { return nil }
+                rows = parsed
+            }
+            for row in rows {
+                guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+                snapshot.ids.insert(id)
+                if let hash = (row["hash"] as? String)?.lowercased(), !hash.isEmpty {
+                    snapshot.byHash[hash] = RDTorrent(id: id, status: (row["status"] as? String ?? "").lowercased())
+                }
+            }
+            if rows.count < 1000 {
+                await rdAccount.store(bearer, snapshot)
+                return snapshot
+            }
+        }
+        return nil
+    }
+
+    private static func rdDelete(_ id: String, bearer: String) async {
+        // A separate task, so it still runs when the caller was cancelled.
+        await Task { _ = try? await send(get("\(rd)/torrents/delete/\(id)", bearer: bearer).with(method: "DELETE")) }.value
+    }
+
+    private static func rdFiles(_ info: [String: Any]?) -> [File] {
+        (info?["files"] as? [[String: Any]] ?? []).compactMap { f -> File? in
+            guard let fid = (f["id"] as? NSNumber)?.intValue, let path = f["path"] as? String else { return nil }
+            return File(id: fid, path: path, size: (f["bytes"] as? NSNumber)?.int64Value ?? 0,
+                        selected: (f["selected"] as? NSNumber)?.intValue == 1)
+        }
+    }
+
+    /// The link of [fileId]: a finished torrent's links follow its selected files in id order.
+    private static func rdLink(_ info: [String: Any]?, fileId: Int) -> String? {
+        guard (info?["status"] as? String) == "downloaded" else { return nil }
+        let links = (info?["links"] as? [String] ?? []).filter { !$0.isEmpty }
+        let selected = rdFiles(info).filter(\.selected).sorted { $0.id < $1.id }
+        if selected.count == links.count {
+            guard let index = selected.firstIndex(where: { $0.id == fileId }) else { return nil }
+            return links[index]
+        }
+        return links.count == 1 ? links[0] : nil
+    }
+
+    private static func rdUnrestrict(_ link: String, bearer: String) async throws -> URL {
+        let (un, _) = try await send(form("\(rd)/unrestrict/link", ["link": link], bearer: bearer))
+        if let s = (un as? [String: Any])?["download"] as? String, let url = URL(string: s) { return url }
+        throw Failure.network
+    }
+
     /// Real-Debrid turned off its cache lookup in late 2024. What can still be known: torrents already finished
-    /// in the account play at once, and for a few more hashes adding the magnet and selecting its files shows
-    /// "downloaded" straight away when cached. Probe torrents are always deleted again.
+    /// in the account play at once, and for a few more hashes that are not in the account, adding the magnet and
+    /// selecting its files shows "downloaded" straight away when cached. Only that probe torrent is deleted again.
     private static func rdCached(_ hashes: [String], key: String) async -> (hits: Set<String>, checked: Set<String>)? {
-        guard let bearer = try? await rdBearer(key),
-              let (list, status) = try? await send(get("\(rd)/torrents?limit=1000", bearer: bearer)), status < 300 else { return nil }
-        let torrents = list as? [[String: Any]] ?? []
-        let owned = Set(torrents.filter { ($0["status"] as? String) == "downloaded" }
-            .compactMap { ($0["hash"] as? String)?.lowercased() })
-        // Every torrent already in the account, whatever its state (queued, downloading...). Those are
-        // the user's: probing one re-selected its files and then deleted it.
-        let inAccount = Set(torrents.compactMap { ($0["hash"] as? String)?.lowercased() })
-        var hits = Set(hashes.filter { owned.contains($0) })
+        guard let bearer = try? await rdBearer(key), let account = await rdSnapshot(bearer) else { return nil }
+        var hits = Set(hashes.filter { account.byHash[$0]?.status == "downloaded" })
         var checked = hits
         // Fixed budget per call keeps us far under Real-Debrid's 250 requests a minute.
-        let toProbe = Array(hashes.filter { !inAccount.contains($0) }.prefix(8))
+        let toProbe = Array(hashes.filter { account.byHash[$0] == nil }.prefix(8))
         await withTaskGroup(of: (String, Bool?).self) { group in
             for h in toProbe { group.addTask { (h, await rdProbe(h, bearer: bearer)) } }
             for await (h, cached) in group {
@@ -251,42 +358,96 @@ enum Debrid {
         return (hits, checked)
     }
 
-    /// True when cached, false when it would have to download, nil when it could not tell.
+    /// True when cached, false when it would have to download, nil when it could not tell (or it is the user's).
     private static func rdProbe(_ hash: String, bearer: String) async -> Bool? {
-        guard let (added, _) = try? await send(form("\(rd)/torrents/addMagnet", ["magnet": "magnet:?xt=urn:btih:\(hash)"], bearer: bearer)),
-              let id = (added as? [String: Any])?["id"] as? String else { return nil }
-        defer { Task { _ = try? await send(get("\(rd)/torrents/delete/\(id)", bearer: bearer).with(method: "DELETE")) } }
-        guard (try? await send(form("\(rd)/torrents/selectFiles/\(id)", ["files": "all"], bearer: bearer))) != nil,
-              let (info, _) = try? await send(get("\(rd)/torrents/info/\(id)", bearer: bearer)) else { return nil }
-        return ((info as? [String: Any])?["status"] as? String) == "downloaded"
+        let lock = "\(bearer)|\(hash)"
+        await rdAccount.acquire(lock)
+        let result = await rdProbeLocked(hash, bearer: bearer)
+        await rdAccount.release(lock)
+        return result
     }
 
-    private static func realDebrid(magnet: String, stream: StreamItem, season: Int?, episode: Int?, key: String) async throws -> URL {
+    private static func rdProbeLocked(_ hash: String, bearer: String) async -> Bool? {
+        // Re-read under the lock: playback may have just kept this torrent.
+        guard let account = await rdSnapshot(bearer, maxAge: 5), account.byHash[hash] == nil,
+              let (added, _) = try? await send(form("\(rd)/torrents/addMagnet", ["magnet": "magnet:?xt=urn:btih:\(hash)"], bearer: bearer)),
+              let id = (added as? [String: Any])?["id"] as? String, !account.ids.contains(id),
+              let (first, _) = try? await send(get("\(rd)/torrents/info/\(id)", bearer: bearer)),
+              let status = (first as? [String: Any])?["status"] as? String, rdNewStatuses.contains(status) else { return nil }
+        // Only now is it known to be the probe torrent this call created.
+        var cached: Bool? = nil
+        if (try? await send(form("\(rd)/torrents/selectFiles/\(id)", ["files": "all"], bearer: bearer))) != nil,
+           let (info, _) = try? await send(get("\(rd)/torrents/info/\(id)", bearer: bearer)) {
+            cached = ((info as? [String: Any])?["status"] as? String) == "downloaded"
+        }
+        await rdDelete(id, bearer: bearer)
+        return cached
+    }
+
+    private static func realDebrid(hash: String, magnet: String, stream: StreamItem, season: Int?, episode: Int?, key: String) async throws -> URL {
+        let lock = "\(key)|\(hash)"
+        await rdAccount.acquire(lock)
+        do {
+            let url = try await realDebridLocked(hash: hash, magnet: magnet, stream: stream, season: season, episode: episode, key: key)
+            await rdAccount.release(lock)
+            return url
+        } catch {
+            await rdAccount.release(lock)
+            throw error
+        }
+    }
+
+    private static func realDebridLocked(hash: String, magnet: String, stream: StreamItem, season: Int?, episode: Int?, key: String) async throws -> URL {
+        // Nothing is added without the full account list: the add could hit the user's torrent.
+        guard let account = await rdSnapshot(key, maxAge: 5) else { throw Failure.network }
+        if let owned = account.byHash[hash] {
+            return try await rdExisting(id: owned.id, stream: stream, season: season, episode: episode, key: key)
+        }
         let (added, _) = try await send(form("\(rd)/torrents/addMagnet", ["magnet": magnet], bearer: key))
         guard let id = (added as? [String: Any])?["id"] as? String else { throw Failure.network }
-        let (info, _) = try await send(get("\(rd)/torrents/info/\(id)", bearer: key))
-        let files = ((info as? [String: Any])?["files"] as? [[String: Any]] ?? []).compactMap { f -> File? in
-            guard let fid = f["id"] as? Int, let path = f["path"] as? String else { return nil }
-            return File(id: fid, path: path, size: (f["bytes"] as? NSNumber)?.int64Value ?? 0)
+        if account.ids.contains(id) {
+            return try await rdExisting(id: id, stream: stream, season: season, episode: episode, key: key)
         }
-        guard let file = pick(files, stream: stream, season: season, episode: episode, indexBase: 1) else {
-            _ = try? await send(get("\(rd)/torrents/delete/\(id)", bearer: key).with(method: "DELETE"))
-            throw Failure.noFile
+        let (infoObj, _) = try await send(get("\(rd)/torrents/info/\(id)", bearer: key))
+        let info = infoObj as? [String: Any]
+        guard let status = info?["status"] as? String, rdNewStatuses.contains(status) else {
+            // Further along than a fresh add, so it was already there. Read it only.
+            return try await rdExisting(id: id, stream: stream, season: season, episode: episode, key: key)
         }
-        _ = try await send(form("\(rd)/torrents/selectFiles/\(id)", ["files": String(file.id)], bearer: key))
-        // Cached torrents are ready at once. Give it a few seconds, then give up so the next source is tried.
-        for _ in 0..<6 {
-            let (now, _) = try await send(get("\(rd)/torrents/info/\(id)", bearer: key))
-            let obj = now as? [String: Any]
-            if (obj?["status"] as? String) == "downloaded", let link = (obj?["links"] as? [String])?.first {
-                let (un, _) = try await send(form("\(rd)/unrestrict/link", ["link": link], bearer: key))
-                if let s = (un as? [String: Any])?["download"] as? String, let url = URL(string: s) { return url }
-                throw Failure.network
+        // From here the torrent is the one this call just created; it is deleted unless it plays.
+        do {
+            guard let file = pick(rdFiles(info), stream: stream, season: season, episode: episode, indexBase: 1) else {
+                throw Failure.noFile
             }
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            _ = try await send(form("\(rd)/torrents/selectFiles/\(id)", ["files": String(file.id)], bearer: key))
+            // Cached torrents are ready at once. Give it a few seconds, then give up so the next source is tried.
+            for _ in 0..<6 {
+                let (now, _) = try await send(get("\(rd)/torrents/info/\(id)", bearer: key))
+                let obj = now as? [String: Any]
+                if (obj?["status"] as? String) == "downloaded" {
+                    guard let link = rdLink(obj, fileId: file.id) else { throw Failure.noFile }
+                    let url = try await rdUnrestrict(link, bearer: key)
+                    await rdAccount.remember(key, hash: hash, torrent: RDTorrent(id: id, status: "downloaded"))
+                    return url
+                }
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            throw Failure.notCached
+        } catch {
+            await rdDelete(id, bearer: key)
+            throw error
         }
-        _ = try? await send(get("\(rd)/torrents/delete/\(id)", bearer: key).with(method: "DELETE"))
-        throw Failure.notCached
+    }
+
+    /// A torrent already in the account: read only, never selected, re-selected or deleted.
+    private static func rdExisting(id: String, stream: StreamItem, season: Int?, episode: Int?, key: String) async throws -> URL {
+        let (infoObj, _) = try await send(get("\(rd)/torrents/info/\(id)", bearer: key))
+        let info = infoObj as? [String: Any]
+        guard (info?["status"] as? String) == "downloaded" else { throw Failure.notCached }
+        guard let file = pick(rdFiles(info), stream: stream, season: season, episode: episode, indexBase: 1) else { throw Failure.noFile }
+        // A file the user did not select has no link, and selecting it would change their torrent.
+        guard file.selected, let link = rdLink(info, fileId: file.id) else { throw Failure.notCached }
+        return try await rdUnrestrict(link, bearer: key)
     }
 
     // MARK: TorBox
@@ -302,7 +463,9 @@ enum Debrid {
         create.httpMethod = "POST"
         create.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         create.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        create.httpBody = "--\(boundary)\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n\(magnet)\r\n--\(boundary)--\r\n".data(using: .utf8)
+        // add_only_if_cached: never start a download in the user's account.
+        create.httpBody = ("--\(boundary)\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n\(magnet)\r\n"
+            + "--\(boundary)\r\nContent-Disposition: form-data; name=\"add_only_if_cached\"\r\n\r\ntrue\r\n--\(boundary)--\r\n").data(using: .utf8)
         let (made, _) = try await send(create)
         guard let data = (made as? [String: Any])?["data"] as? [String: Any],
               let tid = (data["torrent_id"] as? NSNumber)?.intValue ?? (data["id"] as? NSNumber)?.intValue else { throw Failure.network }

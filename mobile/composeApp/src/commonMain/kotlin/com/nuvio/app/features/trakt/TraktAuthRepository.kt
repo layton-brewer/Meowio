@@ -13,6 +13,10 @@ import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import io.ktor.http.Url
 import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -179,7 +183,9 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     fun onAuthCallbackReceived(callbackUrl: String) {
-        val profileId = ProfileRepository.activeProfileId
+        // The sign-in may have started on another profile than the one open now: Android can restart
+        // the app while the browser is open, and the profile is not chosen yet when the link arrives.
+        val profileId = profileWaitingFor(callbackUrl) ?: ProfileRepository.activeProfileId
         ensureLoaded(profileId)
         if (isDesktop) return
         if (!callbackUrl.startsWith("${TraktConfig.REDIRECT_URI}?", ignoreCase = true) &&
@@ -190,6 +196,19 @@ object TraktAuthRepository : TrackingAuthProvider {
 
         scope.launch {
             completeAuthorizationFromCallback(callbackUrl, profileId)
+        }
+    }
+
+    /** The profile whose Trakt sign-in is waiting for this callback's state, if any. */
+    private fun profileWaitingFor(callbackUrl: String): Int? {
+        val state = runCatching { Url(callbackUrl).parameters["state"] }.getOrNull()?.trim()
+        if (state.isNullOrBlank()) return null
+        return (1..com.nuvio.app.features.profiles.MAX_PROFILES).firstOrNull { profileId ->
+            val payload = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+            if (payload.isBlank()) return@firstOrNull false
+            val pending = runCatching { json.decodeFromString<TraktAuthState>(payload) }.getOrNull()
+                ?.pendingAuthorizationState
+            !pending.isNullOrBlank() && com.nuvio.app.features.simkl.constantTimeEquals(state, pending)
         }
     }
 
@@ -601,7 +620,24 @@ object TraktAuthRepository : TrackingAuthProvider {
         parsed: TraktTokenResponse,
         profileId: Int = currentProfileId,
     ) {
-        if (currentProfileId != profileId) return
+        if (currentProfileId != profileId) {
+            // The open profile changed during the exchange: the code is single-use, so the tokens
+            // still go to the profile that started the sign-in.
+            val stored = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+            val storedState = runCatching { json.decodeFromString<TraktAuthState>(stored) }.getOrNull() ?: return
+            if (storedState.pendingAuthorizationState.isNullOrBlank()) return
+            val updated = storedState.copy(
+                accessToken = parsed.accessToken,
+                refreshToken = parsed.refreshToken,
+                tokenType = parsed.tokenType,
+                createdAt = parsed.createdAt,
+                expiresIn = parsed.expiresIn,
+                pendingAuthorizationState = null,
+                pendingAuthorizationStartedAtMillis = null,
+            )
+            TraktAuthStorage.savePayload(profileId, json.encodeToString(updated))
+            return
+        }
         clearPendingAuthorization()
         authState = authState.copy(
             accessToken = parsed.accessToken,
@@ -661,6 +697,17 @@ object TraktAuthRepository : TrackingAuthProvider {
     private suspend fun refreshTokenIfNeeded(
         force: Boolean,
         profileId: Int = currentProfileId,
+    ): Boolean {
+        // Trakt rotates the refresh token on use: once the request is sent, its answer is saved even
+        // when the caller is cancelled (a profile switch), or that profile would be signed out.
+        val refreshed = withContext(NonCancellable) { refreshTokenLocked(force, profileId) }
+        currentCoroutineContext().ensureActive()
+        return refreshed
+    }
+
+    private suspend fun refreshTokenLocked(
+        force: Boolean,
+        profileId: Int,
     ): Boolean = refreshMutex.withLock {
         if (!hasRequiredCredentials()) return@withLock false
         val refreshToken = authState.refreshToken?.takeIf { it.isNotBlank() }

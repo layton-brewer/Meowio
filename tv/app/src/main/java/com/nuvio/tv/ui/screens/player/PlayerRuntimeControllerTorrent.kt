@@ -189,6 +189,8 @@ internal fun PlayerRuntimeController.launchTorrentSourceStream(
     if (!BuildConfig.FEATURE_P2P_ENABLED) {
         // This build never runs the torrent engine: move on to another source, or say why.
         val message = context.getString(R.string.player_error_failed_start_torrent, "peer-to-peer is off in this build")
+        // The previous source's link still sits here; the failover must not mark that working link dead.
+        currentStreamUrl = ""
         if (!tryFailoverToNextSource(message)) {
             _uiState.update { it.copy(error = message, showLoadingOverlay = false, loadingProgress = null) }
         }

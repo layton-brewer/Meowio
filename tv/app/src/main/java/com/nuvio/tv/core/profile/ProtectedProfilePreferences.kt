@@ -29,8 +29,14 @@ class ProtectedProfilePreferences(
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, decode(parts[0])))
             cipher.updateAAD("$keyAlias:$key".toByteArray(Charsets.UTF_8))
             cipher.doFinal(decode(parts[1])).toString(Charsets.UTF_8)
-        } catch (_: Exception) {
-            if (!preferences.edit().remove(key).commit()) throw IOException("Unable to clear protected credentials")
+        } catch (error: Exception) {
+            // Only a value that can never be opened is removed. A Keystore that is busy for a moment
+            // (just after an OS update, say) must not sign the user out of MDBList or a media server.
+            val permanent = error is javax.crypto.AEADBadTagException ||
+                error is IllegalArgumentException ||
+                error is java.security.UnrecoverableKeyException ||
+                error is android.security.keystore.KeyPermanentlyInvalidatedException
+            if (permanent && !preferences.edit().remove(key).commit()) throw IOException("Unable to clear protected credentials")
             null
         }
     }

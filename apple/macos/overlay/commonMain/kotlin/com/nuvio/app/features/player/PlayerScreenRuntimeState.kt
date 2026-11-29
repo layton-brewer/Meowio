@@ -280,6 +280,8 @@ internal class PlayerScreenRuntime(
     var nextEpisodeAutoAdvanceHandled by mutableStateOf(false)
     /** Extra auto-play attempts made at the end of the episode after one ended without switching. */
     var nextEpisodeAutoAdvanceRetries by mutableStateOf(0)
+    /** The episode the current auto-play attempts are for, so a card an attempt hid is not a new card. */
+    var nextEpisodeAutoAdvanceVideoId by mutableStateOf<String?>(null)
     var nextEpisodePreloadJob by mutableStateOf<Job?>(null)
     var nextEpisodePreloadTriggered by mutableStateOf(false)
     var pendingP2pSwitch by mutableStateOf<PendingPlayerP2pSwitch?>(null)

@@ -44,7 +44,7 @@ import com.nuvio.app.features.watchprogress.WatchProgressSourceCoordinator
 import com.nuvio.app.features.watched.WatchedRepository
 
 internal object LocalAccountDataCleaner {
-    fun wipe() {
+    fun wipe(keepDeviceSecrets: Boolean = false) {
         ensureTrackingProvidersRegistered()
         TrackingProviderRegistry.removeStoredProfiles(1..MAX_PROFILES)
         SyncManager.cancelAccountSync()
@@ -54,7 +54,7 @@ internal object LocalAccountDataCleaner {
         WatchProgressRepository.clearLocalState()
         WatchedRepository.clearLocalState()
         LibraryRepository.runAccountStorageWipe {
-            wipePlatformStorage()
+            wipePlatformStorage { PlatformLocalAccountDataCleaner.wipe(keepDeviceSecrets) }
         }
 
         ProfileRepository.clearInMemory()
@@ -82,10 +82,12 @@ internal object LocalAccountDataCleaner {
         PlayerSettingsRepository.clearLocalState()
         StreamBadgeSettingsRepository.clearLocalState()
         P2pSettingsRepository.clearLocalState()
-        // Reload from the wiped storage so no API key of the previous account stays in memory.
-        DebridSettingsRepository.onProfileChanged()
-        TmdbSettingsRepository.onProfileChanged()
-        LiveTvRepository.clearLocalState()
+        if (!keepDeviceSecrets) {
+            // Reload from the wiped storage so no API key of the previous account stays in memory.
+            DebridSettingsRepository.onProfileChanged()
+            TmdbSettingsRepository.onProfileChanged()
+            LiveTvRepository.clearLocalState()
+        }
         CatalogRepository.clear()
         StreamsRepository.clear()
         MetaDetailsRepository.clear()
@@ -96,7 +98,7 @@ internal object LocalAccountDataCleaner {
         StreamContextStore.clear()
     }
 
-    internal fun wipePlatformStorage(wipeStorage: () -> Unit = PlatformLocalAccountDataCleaner::wipe) {
+    internal fun wipePlatformStorage(wipeStorage: () -> Unit = { PlatformLocalAccountDataCleaner.wipe() }) {
         try {
             wipeStorage()
         } finally {
@@ -106,5 +108,10 @@ internal object LocalAccountDataCleaner {
 }
 
 internal expect object PlatformLocalAccountDataCleaner {
-    fun wipe()
+    /**
+     * [keepDeviceSecrets] keeps what exists only on this device or comes back with the same account:
+     * Live TV playlists and VPN, debrid, TMDB and other provider keys. Used when the session was
+     * lost rather than signed out; they are wiped once a different account signs in.
+     */
+    fun wipe(keepDeviceSecrets: Boolean = false)
 }

@@ -17,13 +17,25 @@ internal actual object LiveTvPlatformStorage {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
 
-    // VPN profiles (WireGuard private keys), playlists with Xtream logins and the AI key are saved
-    // encrypted on this device. Values saved before that are read as they are and sealed on next save.
-    private val secretKeys = setOf("vpn", "sources", "ai_api_key")
+    // VPN profiles (WireGuard private keys), playlists with Xtream logins (including the older
+    // single-playlist "source") and the AI key are saved encrypted on this device. Values saved
+    // before that are sealed the first time they are read.
+    private val secretKeys = setOf("vpn", "sources", "source", "ai_api_key")
 
     actual fun load(key: String): String? {
-        val stored = preferences?.getString(ProfileScopedKey.of("live_tv_$key"), null)
-        return if (key in secretKeys) com.meowio.livetv.LiveTvSecretBox.open(stored) else stored
+        val scopedKey = ProfileScopedKey.of("live_tv_$key")
+        val stored = preferences?.getString(scopedKey, null)
+        if (key !in secretKeys) return stored
+        val box = com.meowio.livetv.LiveTvSecretBox
+        if (!stored.isNullOrEmpty() && !stored.startsWith("enc1:")) {
+            val sealed = box.seal(stored)
+            // Written back only when the sealed copy reads back as the same value.
+            if (sealed != null && sealed != stored && box.open(sealed) == stored) {
+                preferences?.edit()?.putString(scopedKey, sealed)?.apply()
+            }
+            return stored
+        }
+        return box.open(stored)
     }
 
     actual fun save(key: String, value: String?) {

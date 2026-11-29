@@ -18,5 +18,13 @@ internal actual object CrossDeviceSettingsStateStorage {
         preferences?.edit()?.putString(key(profileId), value)?.apply()
     }
 
+    actual fun clear(profileId: Int) {
+        preferences?.edit()?.remove(key(profileId))?.apply()
+    }
+
+    actual fun clearAll() {
+        preferences?.edit()?.clear()?.apply()
+    }
+
     private fun key(profileId: Int) = "state_$profileId"
 }

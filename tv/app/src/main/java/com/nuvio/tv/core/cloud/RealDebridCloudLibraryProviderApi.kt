@@ -139,7 +139,7 @@ internal fun realDebridCloudItem(
         name = name,
         status = if (torrent.isDownloaded) "Ready" else torrent.status,
         sizeBytes = torrent.bytes,
-        progressFraction = torrent.progress?.let { it / 100f },
+        progressFraction = torrent.progress?.let { (it / 100.0).toFloat() },
         files = files
     )
 }

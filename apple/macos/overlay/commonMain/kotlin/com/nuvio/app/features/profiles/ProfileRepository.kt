@@ -333,6 +333,8 @@ object ProfileRepository {
             }
             SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
             ServerRepository.removeProfile(profileIndex)
+            // A new profile may take this slot: it must not inherit the deleted one's shared settings memory.
+            com.nuvio.app.core.sync.CrossDeviceSettingsSync.clear(profileIndex)
             pullProfiles()
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return

@@ -446,9 +446,18 @@ final class AccountStore: ObservableObject {
     func pullTVSettings(profileId: Int, settings: SettingsStore) async {
         let r = await rpc("sync_pull_profile_settings_blob", ["p_profile_id": profileId, "p_platform": "tv"])
         let row = (r.json as? [[String: Any]])?.first ?? (r.json as? [String: Any])
-        guard r.status < 300, let features = (row?["settings_json"] as? [String: Any])?["features"] as? [String: Any] else { return }
-        let player = features["player_settings"] as? [String: Any] ?? [:]
-        let theme = features["theme_settings"] as? [String: Any] ?? [:]
+        guard (200..<300).contains(r.status), let blob = row?["settings_json"] as? [String: Any],
+              let features = blob["features"] as? [String: Any] else { return }
+        // Android TV 0.2.87+ keeps the settings every device shares in a section with change times, which
+        // syncSharedSettings merges newest first. Reading those values here too would bring back stale ones.
+        let sharedHere = blob[Self.sharedSectionKey] is [String: Any]
+        let sharedIds: Set<String> = ["stream_auto_play_mode", "stream_auto_play_next_episode_enabled",
+                                      "stream_auto_play_fallback_on_failure", "stream_auto_play_fallback_max_sources",
+                                      "stream_auto_play_fallback_startup_timeout_seconds", "stream_auto_play_reuse_binge_group",
+                                      "preload_next_episode_sources", "stream_pinned_sources", "skip_intro_enabled",
+                                      "preferred_audio_language", "subtitle_preferred_language", "selected_theme"]
+        let player = (features["player_settings"] as? [String: Any] ?? [:]).filter { !sharedHere || !sharedIds.contains($0.key) }
+        let theme = (features["theme_settings"] as? [String: Any] ?? [:]).filter { !sharedHere || !sharedIds.contains($0.key) }
         func value(_ group: [String: Any], _ key: String) -> Any? { (group[key] as? [String: Any])?["value"] }
         func bool(_ key: String) -> Bool? { value(player, key) as? Bool }
         func int(_ key: String) -> Int? { (value(player, key) as? NSNumber)?.intValue }
@@ -517,7 +526,6 @@ final class AccountStore: ObservableObject {
 
     /// The shared section every Meowio app keeps in its settings copy (`CrossDeviceSettings` on Android).
     private static let sharedSectionKey = "meowio_shared"
-    private static let sharedPlatforms = ["tv", "mobile", "desktop"]
 
     /// Apple TV's themes under the names the other apps use. The custom theme stays on this device.
     private static let sharedThemeNames: [MeowioTheme: String] = [
@@ -542,7 +550,7 @@ final class AccountStore: ObservableObject {
     /// This Apple TV's settings as shared values. Settings Apple TV has no exact match for are left out.
     private static func sharedValues(_ settings: SettingsStore) -> [String: Any] {
         var out: [String: Any] = [
-            "stream_auto_play_mode": encoded("string", settings.streamMode == .manual ? "MANUAL" : "SMART"),
+            "stream_auto_play_mode": encoded("string", settings.streamMode == .manual ? "MANUAL_USER" : "SMART"),
             "stream_auto_play_next_episode_enabled": encoded("boolean", settings.autoNext),
             "stream_auto_play_fallback_on_failure": encoded("boolean", settings.failoverEnabled),
             "stream_auto_play_fallback_max_sources": encoded("int", settings.maxSwitches),
@@ -606,25 +614,40 @@ final class AccountStore: ObservableObject {
     /// and sends settings changed here to the account so the other devices pick them up.
     /// [beforeMerge] runs after this Apple TV's own edits are noted, so settings it changes are not taken for edits.
     func syncSharedSettings(profileId: Int, settings: SettingsStore, beforeMerge: () async -> Void = {}) async {
-        guard signedIn else { return }
+        guard signedIn, let account = userId else { return }
         let store = ProfileScope.defaults(for: profileId)
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        let saved = (store.string(forKey: "sharedSettingsState")?.data(using: .utf8))
+        var saved = (store.string(forKey: "sharedSettingsState")?.data(using: .utf8))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        // Kept for another account (or from before this check): start over as on a first run, so nothing
+        // left over is ever pushed into this account as an edit.
+        if (saved?["owner"] as? String) != account { saved = nil }
         var values = saved?["values"] as? [String: Any] ?? [:]
         var changedAt = (saved?["changed_at"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.int64Value }
-        let derivedBefore = saved?["derived"] as? [String: Any]
+        var derivedBefore = saved?["derived"] as? [String: Any]
+        // An edit noted here but not yet on the account (offline, a failed push, an interrupted run).
+        var pending = saved?["pending"] as? Bool ?? false
+        // Apple TV 0.2.87 wrote Manual as "MANUAL"; the other apps write a user's choice as "MANUAL_USER".
+        for key in ["stream_auto_play_mode"] {
+            if ((derivedBefore?[key] as? [String: Any])?["value"] as? String) == "MANUAL" {
+                derivedBefore?[key] = Self.encoded("string", "MANUAL_USER")
+            }
+            if ((values[key] as? [String: Any])?["value"] as? String) == "MANUAL" {
+                values[key] = Self.encoded("string", "MANUAL_USER")
+            }
+        }
 
         // Edits made on this Apple TV since last time. The first run counts nothing as edited,
-        // so an untouched Apple TV never overwrites the other devices.
-        var editedHere = false
+        // so an untouched Apple TV never overwrites the other devices. An edit always beats every
+        // time already seen, even one from a device whose clock runs ahead.
+        let editTime = max(now, (changedAt.values.max() ?? 0) + 1)
         let mine = Self.sharedValues(settings)
         for (id, value) in mine {
             if let derivedBefore {
                 if Self.fingerprint(derivedBefore[id]) != Self.fingerprint(value) {
                     values[id] = value
-                    changedAt[id] = now
-                    editedHere = true
+                    changedAt[id] = editTime
+                    pending = true
                 }
             } else if values[id] == nil {
                 values[id] = value
@@ -632,42 +655,74 @@ final class AccountStore: ObservableObject {
         }
 
         await beforeMerge()
+        // What this Apple TV holds now, before other devices' values arrive. Settings the user changes
+        // while the requests below run still differ from it, so the next run notes them as edits.
+        var derived = Self.sharedValues(settings)
 
-        // The shared sections of every settings copy on the account.
-        var tvRow: [String: Any]?
-        var tvRowTimes: [String: Int64] = [:]
-        var readTV = false
-        for platform in Self.sharedPlatforms {
+        func saveState() {
+            let state: [String: Any] = ["owner": account, "values": values, "changed_at": changedAt,
+                                        "derived": derived, "pending": pending]
+            if let data = try? JSONSerialization.data(withJSONObject: state) {
+                store.set(String(decoding: data, as: UTF8.self), forKey: "sharedSettingsState")
+            }
+        }
+
+        /// The settings copy of [platform]: (readable, its settings, the shared section's times).
+        /// Readable only on a real answer: a timeout or an unreadable body is not "no copy yet".
+        func pull(_ platform: String) async -> (ok: Bool, blob: [String: Any]?) {
             let r = await rpc("sync_pull_profile_settings_blob", ["p_profile_id": profileId, "p_platform": platform])
-            guard r.status < 300 else { continue }
-            let row = (r.json as? [[String: Any]])?.first ?? (r.json as? [String: Any])
-            let blob = row?["settings_json"] as? [String: Any]
-            if platform == "tv" { tvRow = blob; readTV = true }
-            guard let section = blob?[Self.sharedSectionKey] as? [String: Any] else { continue }
+            guard (200..<300).contains(r.status), let list = r.json as? [Any] else { return (false, nil) }
+            guard let first = list.first else { return (true, nil) }
+            guard let blob = (first as? [String: Any])?["settings_json"] as? [String: Any] else { return (false, nil) }
+            return (true, blob)
+        }
+
+        func merge(_ blob: [String: Any]?) -> [String: Int64] {
+            guard let section = blob?[Self.sharedSectionKey] as? [String: Any] else { return [:] }
             let remoteValues = section["values"] as? [String: Any] ?? [:]
             let remoteTimes = (section["changed_at"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.int64Value }
-            if platform == "tv" { tvRowTimes = remoteTimes }
             for (id, time) in remoteTimes where time > (changedAt[id] ?? 0) {
                 changedAt[id] = time
                 values[id] = remoteValues[id] ?? NSNull()
                 Self.applyShared(id, remoteValues[id], to: settings)
+                derived[id] = Self.sharedValues(settings)[id]
             }
+            return remoteTimes
         }
 
-        let section: [String: Any] = ["format": 1, "values": values, "changed_at": changedAt]
-        let state: [String: Any] = ["values": values, "changed_at": changedAt, "derived": Self.sharedValues(settings)]
-        if let data = try? JSONSerialization.data(withJSONObject: state) {
-            store.set(String(decoding: data, as: UTF8.self), forKey: "sharedSettingsState")
+        // The shared sections of every settings copy on the account; the Android TV copy last, right
+        // before it may be written.
+        var tv: (ok: Bool, blob: [String: Any]?) = (false, nil)
+        var tvTimes: [String: Int64] = [:]
+        for platform in ["mobile", "desktop", "tv"] {
+            let copy = await pull(platform)
+            if platform == "tv" { tv = copy }
+            guard copy.ok else { continue }
+            let times = merge(copy.blob)
+            if platform == "tv" { tvTimes = times }
         }
+        saveState()
 
         // Apple TV has no settings copy of its own, so its edits go into the Android TV copy's shared section,
         // leaving the Android TV settings in it as they are. Only when the copy could be read, so none is lost.
-        let newer = changedAt.contains { $0.value > (tvRowTimes[$0.key] ?? 0) }
-        guard editedHere, newer, readTV else { return }
-        var blob = tvRow ?? [:]
-        blob[Self.sharedSectionKey] = section
-        _ = await rpc("sync_push_profile_settings_blob", ["p_profile_id": profileId, "p_platform": "tv",
-                                                          "p_settings_json": blob, "p_origin_client_id": clientId])
+        let newer = changedAt.contains { $0.value > (tvTimes[$0.key] ?? 0) }
+        guard pending, tv.ok, !Task.isCancelled else { return }
+        guard newer else {
+            pending = false
+            saveState()
+            return
+        }
+        // Read the Android TV copy once more right before writing it, so a change Android TV pushed
+        // meanwhile is kept rather than replaced by the copy read above.
+        let fresh = await pull("tv")
+        guard fresh.ok, !Task.isCancelled else { return }
+        _ = merge(fresh.blob)
+        var blob = fresh.blob ?? [:]
+        blob[Self.sharedSectionKey] = ["format": 1, "values": values, "changed_at": changedAt] as [String: Any]
+        let reply = await rpc("sync_push_profile_settings_blob", ["p_profile_id": profileId, "p_platform": "tv",
+                                                                   "p_settings_json": blob, "p_origin_client_id": clientId])
+        if (200..<300).contains(reply.status) { pending = false }
+        saveState()
     }
 
     // MARK: Debrid keys (the account's provider credentials, shared with the phone and Android TV)

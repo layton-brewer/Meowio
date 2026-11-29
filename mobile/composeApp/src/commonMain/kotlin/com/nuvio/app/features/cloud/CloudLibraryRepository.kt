@@ -207,8 +207,8 @@ object CloudLibraryRepository {
             rememberResolvedPlaybackUrl(item = item, file = file, url = result.url)
             return result
         }
-        if (result !is CloudLibraryPlaybackResult.Failed) return result
-        // The service refused this file (Real-Debrid "infringing file", a dead hoster link...):
+        if (result !is CloudLibraryPlaybackResult.Failed || !result.refused) return result
+        // The service refused this file for good (Real-Debrid "infringing file", file gone):
         // quietly play another copy of the same episode or movie from the cloud library instead.
         // Nothing in the account is changed; the copies are only read and unrestricted.
         for (alternate in CloudLibraryAlternates.find(_uiState.value.items, item, file)) {

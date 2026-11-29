@@ -53,4 +53,47 @@ class CloudLibraryAlternatesTest {
 
         assertTrue(CloudLibraryAlternates.find(listOf(refused, other), refused, refused.files.first()).isEmpty())
     }
+
+    @Test
+    fun `samples and extras are never picked`() {
+        val refused = torrent("A", "Some.Movie.2010.1080p", "l1" to "Some.Movie.2010.1080p.mkv", "l2" to "Some.Movie.2010.sample.mkv")
+        val extras = torrent("B", "Some Movie 2010 Extras", "l3" to "Featurettes/Some.Movie.2010.Making.Of.mkv")
+
+        assertTrue(CloudLibraryAlternates.find(listOf(refused, extras), refused, refused.files.first()).isEmpty())
+    }
+
+    @Test
+    fun `shows with different years do not match`() {
+        val refused = torrent("A", "Doctor.Who.2005.S01", "l1" to "Doctor.Who.2005.S01E02.mkv")
+        val classic = torrent("B", "Doctor Who (1963)", "l2" to "Doctor Who (1963) - S01E02.mkv")
+        val sameShow = torrent("C", "Doctor Who S01", "l3" to "Doctor.Who.S01E02.720p.mkv")
+
+        val found = CloudLibraryAlternates.find(listOf(refused, classic, sameShow), refused, refused.files.first())
+
+        assertEquals(listOf("l3"), found.map { it.file.id })
+    }
+
+    @Test
+    fun `daily shows named by date are not movies`() {
+        val refused = torrent("A", "The.Daily.Show.2024.01.15", "l1" to "The.Daily.Show.2024.01.15.mkv")
+        val other = torrent("B", "The.Daily.Show.2024.02.20", "l2" to "The.Daily.Show.2024.02.20.mkv")
+
+        assertTrue(CloudLibraryAlternates.find(listOf(refused, other), refused, refused.files.first()).isEmpty())
+    }
+
+    @Test
+    fun `much smaller copies are not the same video`() {
+        val refused = CloudLibraryItem(
+            providerId = "realdebrid", providerName = "Real-Debrid", id = "A", type = CloudLibraryItemType.Torrent,
+            name = "Some.Movie.2010.1080p",
+            files = listOf(CloudLibraryFile(id = "l1", name = "Some.Movie.2010.1080p.mkv", sizeBytes = 10_000)),
+        )
+        val tiny = CloudLibraryItem(
+            providerId = "realdebrid", providerName = "Real-Debrid", id = "B", type = CloudLibraryItemType.Torrent,
+            name = "Some.Movie.2010.720p",
+            files = listOf(CloudLibraryFile(id = "l2", name = "Some.Movie.2010.720p.mkv", sizeBytes = 1_000)),
+        )
+
+        assertTrue(CloudLibraryAlternates.find(listOf(refused, tiny), refused, refused.files.first()).isEmpty())
+    }
 }

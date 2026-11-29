@@ -279,15 +279,39 @@ class ProfileSettingsSyncService @Inject constructor(
                 val inheritedPluginSettingsApplied = pullInheritedPluginSettings(profileId)
                 val blob = pullProfileFromRemote(profileId)
                 lastForegroundPullAtMs = SystemClock.elapsedRealtime()
-                // Note edits made on this TV first, so settings the copy below brings in
-                // are not taken for local edits.
-                runCatching { stampCrossDeviceState(profileId) }
-                val ownApplied = applyOwnRemoteBlob(profileId, blob)
-                if (ownApplied) runCatching { settleCrossDeviceState(profileId) }
-                val sharedApplied = runCatching {
+                // Note edits made on this TV first, so settings the copy below brings in are not
+                // taken for local edits. Per shared setting, whichever side changed it last wins:
+                // an older copy pushed by another Android TV never reverts a newer value here.
+                val resolved = try {
+                    val local = stampCrossDeviceState(profileId)
+                    CrossDeviceSettings.resolveOwnCopy(
+                        local,
+                        CrossDeviceSettings.fromJson(blob?.get(CrossDeviceSettings.SECTION_KEY))
+                    )
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "Could not read the shared settings memory", e)
+                    null
+                }
+                val patchedBlob = if (blob != null && resolved != null) withSharedValues(blob, resolved.first) else blob
+                val ownApplied = applyOwnRemoteBlob(profileId, patchedBlob)
+                if (resolved != null) {
+                    try {
+                        if (ownApplied) settleCrossDeviceState(profileId, resolved.second) else saveCrossDeviceState(profileId, resolved.second)
+                        // The copy on the account is behind this TV for those settings: bring it up to date.
+                        if (ownApplied && patchedBlob != blob) pushProfileToRemote(profileId)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        Log.w(TAG, "Could not settle shared settings after taking this platform's copy", e)
+                    }
+                }
+                val sharedApplied = try {
                     syncCrossDeviceSettings(profileId, blob?.get(CrossDeviceSettings.SECTION_KEY))
-                }.onFailure { Log.w(TAG, "Could not sync settings shared with other devices", it) }
-                    .getOrDefault(false)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "Could not sync settings shared with other devices", e)
+                    false
+                }
                 Result.success(inheritedPluginSettingsApplied || ownApplied || sharedApplied)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to pull profile settings blob", e)
@@ -314,6 +338,17 @@ class ProfileSettingsSyncService @Inject constructor(
         return true
     }
 
+    /** [blob] with [values] written into the shared settings its features already carry. */
+    private fun withSharedValues(blob: JsonObject, values: Map<String, JsonElement>): JsonObject {
+        val features = blob["features"] as? JsonObject ?: return blob
+        val copyFeatures = CrossDeviceSettings.features(CrossDeviceSettings.Side.TV)
+            .filter { it in features }
+            .associateWith { feature -> features[feature] as? JsonObject ?: JsonObject(emptyMap()) }
+        val changed = CrossDeviceSettings.write(copyFeatures, CrossDeviceSettings.Side.TV, values)
+        if (changed.isEmpty()) return blob
+        return JsonObject(blob + ("features" to JsonObject(features + changed)))
+    }
+
     private suspend fun crossDeviceFeatures(profileId: Int): Map<String, JsonObject> =
         CrossDeviceSettings.features(CrossDeviceSettings.Side.TV)
             .associateWith { feature -> encodeFeature(profileId, feature) }
@@ -338,9 +373,9 @@ class ProfileSettingsSyncService @Inject constructor(
         return stamped
     }
 
-    /** Keeps the change times, but takes the shared values as this TV now stores them. */
-    private suspend fun settleCrossDeviceState(profileId: Int) {
-        val state = loadCrossDeviceState(profileId) ?: return
+    /** Keeps the change times (of [times], or saved), but takes the shared values as this TV now stores them. */
+    private suspend fun settleCrossDeviceState(profileId: Int, times: CrossDeviceSettings.State? = null) {
+        val state = times ?: loadCrossDeviceState(profileId) ?: return
         val current = CrossDeviceSettings.read(crossDeviceFeatures(profileId), CrossDeviceSettings.Side.TV)
         saveCrossDeviceState(profileId, state.copy(values = current))
     }
@@ -374,18 +409,23 @@ class ProfileSettingsSyncService @Inject constructor(
             CrossDeviceSettings.fromJson(ownSection)?.let { add(it) }
             if (includeOtherPlatforms) {
                 crossDeviceOtherPlatforms.forEach { platform ->
-                    runCatching { pullCrossDeviceSection(profileId, platform) }
-                        .onFailure { Log.w(TAG, "Could not read the $platform settings for profile $profileId", it) }
-                        .getOrNull()
-                        ?.let(CrossDeviceSettings::fromJson)
-                        ?.let { add(it) }
+                    val section = try {
+                        pullCrossDeviceSection(profileId, platform)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        Log.w(TAG, "Could not read the $platform settings for profile $profileId", e)
+                        null
+                    }
+                    section?.let(CrossDeviceSettings::fromJson)?.let { add(it) }
                 }
             }
         }
         val merged = CrossDeviceSettings.merge(local, others)
         val incoming = CrossDeviceSettings.incoming(local, merged)
-        saveCrossDeviceState(profileId, merged)
-        if (incoming.isEmpty()) return false
+        if (incoming.isEmpty()) {
+            saveCrossDeviceState(profileId, merged)
+            return false
+        }
 
         val changed = CrossDeviceSettings.write(
             crossDeviceFeatures(profileId),
@@ -414,7 +454,9 @@ class ProfileSettingsSyncService @Inject constructor(
         } finally {
             applyingRemoteBlob = false
         }
-        settleCrossDeviceState(profileId)
+        // Saved only now that the values are written: saved earlier, an interrupted write would
+        // make this TV's old values look like fresh edits and overwrite the other devices.
+        settleCrossDeviceState(profileId, merged)
         Log.d(TAG, "Took ${incoming.size} setting(s) changed on another device for profile $profileId")
         return true
     }

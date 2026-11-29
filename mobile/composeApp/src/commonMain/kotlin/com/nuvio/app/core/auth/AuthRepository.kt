@@ -2,6 +2,8 @@ package com.nuvio.app.core.auth
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.network.SupabaseProvider
+import com.nuvio.app.core.security.SecureSessionManager
+import com.nuvio.app.core.sync.SyncManager
 import com.nuvio.app.core.storage.LocalAccountDataCleaner
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.exception.AuthRestException
@@ -27,6 +29,14 @@ import org.jetbrains.compose.resources.getString
 
 private const val KEY_HAD_ACCOUNT_SESSION = "had_account_session"
 private const val KEY_SIGNED_OUT_NOTICE = "signed_out_notice"
+/** The account last signed in on this device. */
+private const val KEY_LAST_USER_ID = "last_account_user_id"
+/**
+ * Set when the session was lost rather than signed out, and local data was kept for that account:
+ * if a different account signs in next, everything of the old one is wiped first.
+ */
+private const val KEY_KEPT_DATA_OWNER = "kept_data_owner"
+private const val UNKNOWN_OWNER = "?"
 
 object AuthRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -67,6 +77,16 @@ object AuthRepository {
                         val user = status.session.user
                         val userId = user?.id.orEmpty()
                         if (!validateRemoteSession(userId)) return@collect
+                        SecureSessionManager.consumeUnreadableAtLoad()
+                        AuthStorage.loadString(KEY_KEPT_DATA_OWNER)?.let { keptFor ->
+                            if (keptFor != userId) {
+                                // Data kept after a lost session belongs to another account.
+                                runCatching { LocalAccountDataCleaner.wipe() }
+                                    .onFailure { log.e(it) { "Could not wipe the previous account's data" } }
+                            }
+                            AuthStorage.saveString(KEY_KEPT_DATA_OWNER, null)
+                        }
+                        if (userId.isNotBlank()) AuthStorage.saveString(KEY_LAST_USER_ID, userId)
                         AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, true)
                         AuthStorage.saveFlag(KEY_SIGNED_OUT_NOTICE, false)
                         _state.value = AuthState.Authenticated(
@@ -76,7 +96,9 @@ object AuthRepository {
                         )
                     }
                     is SessionStatus.NotAuthenticated -> {
-                        if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION)) {
+                        if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION) && SecureSessionManager.consumeUnreadableAtLoad()) {
+                            keepDataAfterUnreadableSession()
+                        } else if (AuthStorage.loadFlag(KEY_HAD_ACCOUNT_SESSION)) {
                             resetAfterLostSession()
                         } else {
                             _state.value = AuthState.Unauthenticated
@@ -116,6 +138,12 @@ object AuthRepository {
     @OptIn(ExperimentalUuidApi::class)
     fun signInAnonymously() {
         _error.value = null
+        // Data kept after a lost session belongs to that account, not to a guest.
+        if (AuthStorage.loadString(KEY_KEPT_DATA_OWNER) != null) {
+            runCatching { LocalAccountDataCleaner.wipe() }
+                .onFailure { log.e(it) { "Could not wipe the previous account's data" } }
+            AuthStorage.saveString(KEY_KEPT_DATA_OWNER, null)
+        }
         val userId = Uuid.random().toString()
         AuthStorage.saveAnonymousUserId(userId)
         _state.value = AuthState.Authenticated(
@@ -245,11 +273,30 @@ object AuthRepository {
         resetAfterLostSession()
     }
 
+    /**
+     * The stored session could not be opened on this device. Nothing is wiped: signing in again with
+     * the same account carries on as before; another account wipes it first (see [KEY_KEPT_DATA_OWNER]).
+     */
+    private suspend fun keepDataAfterUnreadableSession() {
+        val notice = runCatching { getString(Res.string.auth_notice_signed_out) }.getOrNull()
+        validatedRemoteUserId = null
+        AuthStorage.saveString(KEY_KEPT_DATA_OWNER, AuthStorage.loadString(KEY_LAST_USER_ID) ?: UNKNOWN_OWNER)
+        SyncManager.cancelAccountSync()
+        AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, false)
+        AuthStorage.saveFlag(KEY_SIGNED_OUT_NOTICE, true)
+        _error.value = notice
+        _state.value = AuthState.Unauthenticated
+    }
+
     private suspend fun resetAfterLostSession() {
         val notice = runCatching { getString(Res.string.auth_notice_signed_out) }.getOrNull()
         AuthStorage.clearAnonymousUserId()
         validatedRemoteUserId = null
-        val localCleanup = runCatching { LocalAccountDataCleaner.wipe() }
+        // The session was lost, not signed out: provider keys and Live TV (which exist only on this
+        // device) are kept for the same account, and wiped if another account signs in next.
+        val owner = AuthStorage.loadString(KEY_LAST_USER_ID) ?: UNKNOWN_OWNER
+        val localCleanup = runCatching { LocalAccountDataCleaner.wipe(keepDeviceSecrets = true) }
+        AuthStorage.saveString(KEY_KEPT_DATA_OWNER, owner)
         AuthStorage.saveFlag(KEY_HAD_ACCOUNT_SESSION, false)
         AuthStorage.saveFlag(KEY_SIGNED_OUT_NOTICE, true)
         _error.value = notice

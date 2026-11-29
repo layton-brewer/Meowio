@@ -78,7 +78,16 @@ class MdbListAuthStore(
      */
     fun saveRefreshedTokensFor(profileId: Int, expectedAccessToken: String, tokens: MdbListTokens): Boolean =
         synchronized(lock) {
-            if (currentScope.profileId == profileId) return@synchronized false
+            if (currentScope.profileId == profileId) {
+                // The same profile is open again (switched away and back, or a sign-in was cancelled):
+                // save in place, without moving the scope on, unless it was signed out or in again.
+                if (stored.tokens?.accessToken != expectedAccessToken) return@synchronized false
+                val value = stored.copy(tokens = tokens)
+                persistence.write(profileId, json.encodeToString(value))
+                stored = value
+                publish()
+                return@synchronized true
+            }
             val value = load(profileId)
             if (value.tokens?.accessToken != expectedAccessToken) return@synchronized false
             persistence.write(profileId, json.encodeToString(value.copy(tokens = tokens)))

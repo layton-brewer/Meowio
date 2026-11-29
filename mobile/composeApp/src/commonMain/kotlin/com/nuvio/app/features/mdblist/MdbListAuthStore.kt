@@ -72,6 +72,27 @@ class MdbListAuthStore(
         mutate(expected.scope) { it.copy(tokens = tokens) }
     }
 
+    /**
+     * Saves refreshed tokens when the profile changed during the refresh. The server already used
+     * up the old refresh token, so dropping the answer would leave that profile signed out. Nothing
+     * is written if that profile was disconnected or signed in again meanwhile.
+     */
+    fun saveRefreshedTokensFor(profileId: Int, expectedAccessToken: String, tokens: MdbListTokens): Boolean =
+        synchronized(lock) {
+            if (currentScope.profileId == profileId) {
+                if (stored.tokens?.accessToken != expectedAccessToken) return@synchronized false
+                val value = stored.copy(tokens = tokens)
+                persistence.write(profileId, json.encodeToString(value))
+                stored = value
+                publish()
+                return@synchronized true
+            }
+            val value = load(profileId)
+            if (value.tokens?.accessToken != expectedAccessToken) return@synchronized false
+            persistence.write(profileId, json.encodeToString(value.copy(tokens = tokens)))
+            true
+        }
+
     fun saveUser(user: MdbListUser, scope: MdbListAuthScope): Boolean =
         mutate(scope) { it.copy(user = user) }
 
