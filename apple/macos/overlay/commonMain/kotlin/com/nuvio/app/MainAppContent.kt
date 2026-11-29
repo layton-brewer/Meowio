@@ -90,7 +90,6 @@ import com.nuvio.app.core.ui.isLiquidGlassNativeTabBarSupported
 import com.nuvio.app.core.ui.localizedContinueWatchingSubtitle
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.platformExitApp
-import com.nuvio.app.features.addons.AddAddonResult
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.isWaitingForFirstEnabledManifest
@@ -793,23 +792,9 @@ internal fun MainAppContent(
                         navController.navigate(AddonsSettingsRoute(addonsSettingsTitle)) {
                             launchSingleTop = true
                         }
-                        NuvioToastController.show(getString(Res.string.addons_modal_checking_title))
-                        AddonRepository.initialize()
-                        when (val result = AddonRepository.addAddon(deepLink.manifestUrl)) {
-                            is AddAddonResult.Success -> {
-                                NuvioToastController.show(
-                                    getString(Res.string.addons_modal_success_message, result.manifest.name),
-                                )
-                            }
-
-                            is AddAddonResult.TrackingConsentRequired -> {
-                                AddonRepository.requestTrackingConsent(result.manifest)
-                            }
-
-                            is AddAddonResult.Error -> {
-                                NuvioToastController.show(result.message)
-                            }
-                        }
+                        // Any web page or app can open a stremio:// or nuvio:// link, so the add-on is
+                        // only filled in on the Add-ons page; the user installs it with the Install button.
+                        AddonRepository.offerLinkInstall(deepLink.manifestUrl)
                         AppDeepLinkRepository.markConsumed(deepLink)
                     }
 
@@ -962,7 +947,11 @@ internal fun MainAppContent(
         }
 
         fun openExternalStreamUrl(url: String): Boolean {
-            val opened = runCatching {
+            // On the Mac an add-on URL could open local programs or mount shares, so only web
+            // and app links are opened.
+            val scheme = url.trim().substringBefore(':', missingDelimiterValue = "").lowercase()
+            val allowed = scheme in setOf("http", "https", "stremio", "nuvio", "meowio")
+            val opened = allowed && runCatching {
                 uriHandler.openUri(url)
             }.isSuccess
             if (!opened) {

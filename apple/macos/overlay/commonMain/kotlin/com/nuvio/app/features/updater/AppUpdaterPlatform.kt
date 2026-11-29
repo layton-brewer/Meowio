@@ -15,6 +15,8 @@ data class AppUpdateAssetSelector(
     val contentTypes: List<String> = emptyList(),
     val preferredNameFragments: List<String> = emptyList(),
     val fallbackNameFragments: List<String> = emptyList(),
+    /** This machine's CPU names. When set, an asset built for another CPU is never picked. */
+    val architectureFragments: List<String> = emptyList(),
 )
 
 expect object AppUpdaterPlatform {

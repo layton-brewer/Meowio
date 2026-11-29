@@ -38,6 +38,15 @@ internal data class AppUpdateAssetCandidate(
     val contentType: String? = null,
 )
 
+private val knownArchitectureFragments = listOf("arm64", "aarch64", "x64", "x86_64", "amd64", "x86", "i386", "i686")
+
+/** False when [name] names a CPU and none of [ownFragments]; names without a CPU fit every machine. */
+internal fun assetFitsArchitecture(name: String, ownFragments: List<String>): Boolean {
+    if (ownFragments.isEmpty()) return true
+    if (ownFragments.any { name.contains(it, ignoreCase = true) }) return true
+    return knownArchitectureFragments.none { name.contains(it, ignoreCase = true) }
+}
+
 internal fun selectBestUpdateAsset(
     assets: List<AppUpdateAssetCandidate>,
     selector: AppUpdateAssetSelector,
@@ -45,6 +54,9 @@ internal fun selectBestUpdateAsset(
     val updateAssets = assets.filter { asset ->
         selector.fileExtensions.any { extension -> asset.name.endsWith(extension, ignoreCase = true) } ||
             selector.contentTypes.any { it.equals(asset.contentType, ignoreCase = true) }
+    }.filter { asset ->
+        // An Intel Mac must never install the arm64-only build (and the reverse).
+        assetFitsArchitecture(asset.name, selector.architectureFragments)
     }
     if (updateAssets.isEmpty()) return null
     if (updateAssets.size == 1) return updateAssets.first()

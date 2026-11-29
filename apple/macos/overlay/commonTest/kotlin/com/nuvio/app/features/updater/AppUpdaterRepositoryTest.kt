@@ -79,6 +79,21 @@ class AppUpdaterRepositoryTest {
     }
 
     @Test
+    fun anIntelMacNeverPicksTheArmOnlyBuild() {
+        val assets = listOf(AppUpdateAssetCandidate("Meowio-macos-arm64.dmg", "https://example.com/arm64.dmg"))
+        val intel = AppUpdateAssetSelector(
+            fileExtensions = listOf(".dmg"),
+            preferredNameFragments = listOf("x64", "x86_64", "amd64", "macos"),
+            architectureFragments = listOf("x64", "x86_64", "amd64"),
+        )
+        assertNull(selectBestUpdateAsset(assets, intel))
+        val arm = intel.copy(architectureFragments = listOf("arm64", "aarch64"))
+        assertEquals("Meowio-macos-arm64.dmg", selectBestUpdateAsset(assets, arm)?.name)
+        val universal = listOf(AppUpdateAssetCandidate("Meowio-macos-universal.dmg", "https://example.com/u.dmg"))
+        assertEquals("Meowio-macos-universal.dmg", selectBestUpdateAsset(universal, intel)?.name)
+    }
+
+    @Test
     fun apkSelectionPreservesDeviceAbiPreference() {
         val response = """{
             "tag_name": "1.1.0", "assets": [
