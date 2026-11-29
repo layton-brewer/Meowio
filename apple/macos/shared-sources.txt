@@ -91,6 +91,7 @@ commonMain/kotlin/com/nuvio/app/features/debrid/DebridProviderApis.kt
 commonMain/kotlin/com/nuvio/app/features/debrid/DirectDebridResolver.kt
 commonMain/kotlin/com/nuvio/app/features/debrid/LocalDebridAvailabilityService.kt
 commonMain/kotlin/com/nuvio/app/features/debrid/LocalDebridService.kt
+commonMain/kotlin/com/nuvio/app/features/debrid/RealDebridAccount.kt
 commonMain/kotlin/com/nuvio/app/core/ui/NativeTabBridge.kt
 commonMain/composeResources/values-hr/strings_mdblist.xml
 commonMain/composeResources/values-hr/strings_party.xml
