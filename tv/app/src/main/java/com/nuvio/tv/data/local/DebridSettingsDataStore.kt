@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.local
 
+import com.nuvio.tv.core.security.SecretCipher
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -78,14 +79,14 @@ class DebridSettingsDataStore @Inject constructor(
             DebridSettings(
                 enabled = prefs[enabledKey] ?: false,
                 cloudLibraryEnabled = prefs[cloudLibraryEnabledKey] ?: true,
-                torboxApiKey = prefs[torboxApiKeyKey] ?: "",
-                premiumizeApiKey = prefs[premiumizeApiKeyKey] ?: "",
-                realDebridApiKey = prefs[realDebridApiKeyKey] ?: "",
+                torboxApiKey = SecretCipher.open(prefs[torboxApiKeyKey]) ?: "",
+                premiumizeApiKey = SecretCipher.open(prefs[premiumizeApiKeyKey]) ?: "",
+                realDebridApiKey = SecretCipher.open(prefs[realDebridApiKeyKey]) ?: "",
                 preferredResolverProviderId = preferredResolverProviderId(
                     stored = prefs[preferredResolverProviderIdKey],
-                    torboxApiKey = prefs[torboxApiKeyKey] ?: "",
-                    premiumizeApiKey = prefs[premiumizeApiKeyKey] ?: "",
-                    realDebridApiKey = prefs[realDebridApiKeyKey] ?: ""
+                    torboxApiKey = SecretCipher.open(prefs[torboxApiKeyKey]) ?: "",
+                    premiumizeApiKey = SecretCipher.open(prefs[premiumizeApiKeyKey]) ?: "",
+                    realDebridApiKey = SecretCipher.open(prefs[realDebridApiKeyKey]) ?: ""
                 ),
                 instantPlaybackPreparationLimit = normalizeDebridInstantPlaybackPreparationLimit(
                     prefs[instantPlaybackPreparationLimitKey] ?: 0
@@ -134,7 +135,7 @@ class DebridSettingsDataStore @Inject constructor(
         val provider = DebridProviders.byId(providerId) ?: return
         val normalized = apiKey.trim()
         store().edit { prefs ->
-            providerKey(provider.id)?.let { key -> prefs[key] = normalized }
+            providerKey(provider.id)?.let { key -> prefs[key] = SecretCipher.seal(normalized) }
             if (normalized.isBlank() && !hasAnyVisibleApiKeyAfter(prefs, provider.id)) {
                 prefs[enabledKey] = false
             }

@@ -1,5 +1,6 @@
 package com.nuvio.tv.data.local
 
+import com.nuvio.tv.core.security.SecretCipher
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -40,7 +41,7 @@ class MDBListSettingsDataStore @Inject constructor(
         factory.get(pid, FEATURE).data.map { prefs ->
             MDBListSettings(
                 enabled = prefs[enabledKey] ?: false,
-                apiKey = prefs[apiKeyKey] ?: "",
+                apiKey = SecretCipher.open(prefs[apiKeyKey]) ?: "",
                 showTrakt = prefs[showTraktKey] ?: true,
                 showImdb = prefs[showImdbKey] ?: true,
                 showTmdb = prefs[showTmdbKey] ?: true,
@@ -61,7 +62,7 @@ class MDBListSettingsDataStore @Inject constructor(
     }
 
     suspend fun setApiKey(apiKey: String) {
-        store().edit { it[apiKeyKey] = apiKey.trim() }
+        store().edit { it[apiKeyKey] = SecretCipher.seal(apiKey.trim()) }
     }
 
     suspend fun setShowTrakt(enabled: Boolean) {
