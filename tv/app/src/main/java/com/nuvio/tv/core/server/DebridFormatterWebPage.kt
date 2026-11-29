@@ -483,13 +483,15 @@ async function load(){
   applyPreferences(body.settings.streamPreferences || defaults.streamPreferences);
 }
 async function save(){
+  // Never save before the TV's settings loaded: the boxes would be empty.
+  if(!defaults){statusBox.textContent='${s(R.string.web_debrid_status_load_error, "Could not load Debrid settings").js()}';statusBox.className='status error';return;}
   statusBox.textContent = '${s(R.string.web_status_saving, "Saving…").js()}';
   statusBox.className = 'status';
   const res = await fetch('/api/settings',{
     method:'POST',
     headers:{'Content-Type':'application/json; charset=utf-8'},
     body:JSON.stringify({nameTemplate:nameBox.value,descriptionTemplate:descBox.value,streamPreferences:collectPreferences()})
-  });
+  }).catch(()=>({ok:false,json:async()=>({})}));
   if(res.ok){
     statusBox.textContent = '${s(R.string.web_status_saved_streams, "Saved. New streams will use these settings.").js()}';
   }else{

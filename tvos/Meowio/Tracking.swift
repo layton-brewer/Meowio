@@ -402,10 +402,20 @@ final class MDBListStore: ObservableObject {
 
     /// Uses the MDBList API key saved on the Nuvio account (from the phone or Android TV) while not signed in here.
     func useAccountKey(_ key: String) async {
-        guard accessToken == nil, !key.isEmpty, key != apiKey, key != store.string(forKey: "mdblistDeclinedKey") else { return }
+        guard accessToken == nil, !key.isEmpty, key != apiKey, SecretBox.fingerprint(key) != declinedKeyFingerprint() else { return }
         apiKey = key
         store.setSecret(key, forKey: "mdblistKey")
         await loadUser()
+    }
+
+    /// Only a fingerprint of the declined key is kept. Older versions kept the key itself: that is
+    /// replaced with its fingerprint the first time it is read.
+    private func declinedKeyFingerprint() -> String? {
+        guard let stored = store.string(forKey: "mdblistDeclinedKey") else { return nil }
+        if SecretBox.isFingerprint(stored) { return stored }
+        let fingerprint = SecretBox.fingerprint(stored)
+        store.set(fingerprint, forKey: "mdblistDeclinedKey")
+        return fingerprint
     }
 
     func signOut() {
@@ -413,7 +423,7 @@ final class MDBListStore: ObservableObject {
             Task { _ = await oauth("/oauth/revoke_token/", ["token": token, "token_type_hint": "refresh_token"]) }
         }
         // Signing out here keeps the account's key from coming straight back on the next sync.
-        if let apiKey { store.set(apiKey, forKey: "mdblistDeclinedKey") }
+        if let apiKey { store.set(SecretBox.fingerprint(apiKey), forKey: "mdblistDeclinedKey") }
         apiKey = nil
         accessToken = nil
         refreshToken = nil

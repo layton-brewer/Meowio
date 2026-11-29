@@ -6,6 +6,7 @@ import android.util.Log
 import com.nuvio.engine.NuvioEngine
 import com.nuvio.engine.NuvioEventType
 import com.nuvio.engine.NuvioStream
+import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.R
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -80,6 +81,9 @@ class TorrentService @Inject constructor(
         filename: String? = null,
         trackers: List<String> = emptyList()
     ): String = withContext(Dispatchers.IO) {
+        // Builds without peer-to-peer (the Google Play build) never start the engine, whichever
+        // screen asked: settings, the stream list, or the player's Sources and Episodes panels.
+        check(BuildConfig.FEATURE_P2P_ENABLED) { "Peer-to-peer streaming is not available in this build" }
         startMutex.withLock { startStreamLocked(infoHash, fileIdx, filename, trackers) }
     }
 

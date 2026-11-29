@@ -16,6 +16,18 @@ enum SecretBox {
 
     static func isSealed(_ stored: String?) -> Bool { stored?.hasPrefix(prefix) == true }
 
+    private static let fingerprintPrefix = "sha256:"
+
+    /// A one-way SHA-256 fingerprint of a key, for remembering which key was seen without keeping it.
+    /// An empty value stays empty.
+    static func fingerprint(_ plain: String) -> String {
+        guard !plain.isEmpty, !isFingerprint(plain) else { return plain }
+        let digest = SHA256.hash(data: Data(plain.utf8))
+        return fingerprintPrefix + digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func isFingerprint(_ value: String?) -> Bool { value?.hasPrefix(fingerprintPrefix) == true }
+
     static func seal(_ plain: String) -> String {
         guard !plain.isEmpty, !isSealed(plain), let key = key(),
               let box = try? AES.GCM.seal(Data(plain.utf8), using: key),

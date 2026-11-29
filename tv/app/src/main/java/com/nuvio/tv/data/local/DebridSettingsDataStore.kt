@@ -76,17 +76,21 @@ class DebridSettingsDataStore @Inject constructor(
                     codecFilter = enumValueOrDefault(prefs[streamCodecFilterKey], DebridStreamCodecFilter.ANY)
                 )
             val streamSortMode = legacyModeForSortCriteria(streamPreferences.sortCriteria)
+            // Each key is decrypted once per update and reused below.
+            val torboxApiKey = SecretCipher.open(prefs[torboxApiKeyKey]) ?: ""
+            val premiumizeApiKey = SecretCipher.open(prefs[premiumizeApiKeyKey]) ?: ""
+            val realDebridApiKey = SecretCipher.open(prefs[realDebridApiKeyKey]) ?: ""
             DebridSettings(
                 enabled = prefs[enabledKey] ?: false,
                 cloudLibraryEnabled = prefs[cloudLibraryEnabledKey] ?: true,
-                torboxApiKey = SecretCipher.open(prefs[torboxApiKeyKey]) ?: "",
-                premiumizeApiKey = SecretCipher.open(prefs[premiumizeApiKeyKey]) ?: "",
-                realDebridApiKey = SecretCipher.open(prefs[realDebridApiKeyKey]) ?: "",
+                torboxApiKey = torboxApiKey,
+                premiumizeApiKey = premiumizeApiKey,
+                realDebridApiKey = realDebridApiKey,
                 preferredResolverProviderId = preferredResolverProviderId(
                     stored = prefs[preferredResolverProviderIdKey],
-                    torboxApiKey = SecretCipher.open(prefs[torboxApiKeyKey]) ?: "",
-                    premiumizeApiKey = SecretCipher.open(prefs[premiumizeApiKeyKey]) ?: "",
-                    realDebridApiKey = SecretCipher.open(prefs[realDebridApiKeyKey]) ?: ""
+                    torboxApiKey = torboxApiKey,
+                    premiumizeApiKey = premiumizeApiKey,
+                    realDebridApiKey = realDebridApiKey
                 ),
                 instantPlaybackPreparationLimit = normalizeDebridInstantPlaybackPreparationLimit(
                     prefs[instantPlaybackPreparationLimitKey] ?: 0

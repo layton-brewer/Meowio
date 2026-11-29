@@ -6,7 +6,6 @@ import com.nuvio.tv.core.util.withAppLocale
 import fi.iki.elonen.NanoHTTPD
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Guards the `/api/` routes of a phone-setup page the TV serves on the home network.
@@ -25,19 +24,48 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class LocalServerPinGuard(val pin: String = newPin()) {
 
-    private val failedAttempts = AtomicInteger(0)
+    private var failedAttempts = 0
 
     /** Returns a refusal for an unauthorized API request, or null when the request may go on. */
     fun refusal(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response? {
         if (!session.uri.startsWith("/api/")) return null
-        if (failedAttempts.get() >= MAX_ATTEMPTS) return json(NanoHTTPD.Response.Status.FORBIDDEN, "locked")
         val given = session.headers[HEADER].orEmpty().trim()
-        if (given.isEmpty()) return json(NanoHTTPD.Response.Status.UNAUTHORIZED, "pin")
-        if (!MessageDigest.isEqual(given.toByteArray(), pin.toByteArray())) {
-            failedAttempts.incrementAndGet()
-            return json(NanoHTTPD.Response.Status.UNAUTHORIZED, "pin")
+        val refusal = if (given.isEmpty()) {
+            json(NanoHTTPD.Response.Status.UNAUTHORIZED, "pin")
+        } else {
+            verify(given)
         }
-        return null
+        // A refused request's body is never read. Skip it so the connection stays usable and the
+        // browser gets the refusal (and asks for the PIN) instead of a broken upload.
+        if (refusal != null) skipBody(session)
+        return refusal
+    }
+
+    /**
+     * Checks [given] against the PIN. The lock check, the comparison and the count happen under
+     * one lock, so wrong PINs sent in parallel cannot slip past the limit.
+     */
+    @Synchronized
+    private fun verify(given: String): NanoHTTPD.Response? {
+        if (failedAttempts >= MAX_ATTEMPTS) return json(NanoHTTPD.Response.Status.FORBIDDEN, "locked")
+        if (MessageDigest.isEqual(given.toByteArray(), pin.toByteArray())) return null
+        failedAttempts++
+        return json(NanoHTTPD.Response.Status.UNAUTHORIZED, "pin")
+    }
+
+    private fun skipBody(session: NanoHTTPD.IHTTPSession) {
+        val length = session.headers["content-length"]?.toLongOrNull() ?: return
+        if (length <= 0 || length > MAX_SKIPPED_BODY_BYTES) return
+        runCatching {
+            val input = session.inputStream
+            val buffer = ByteArray(8192)
+            var left = length
+            while (left > 0) {
+                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                if (read <= 0) break
+                left -= read
+            }
+        }
     }
 
     /** The address to put in the QR code: the PIN rides in the fragment, never sent over the network. */
@@ -67,6 +95,8 @@ class LocalServerPinGuard(val pin: String = newPin()) {
     companion object {
         const val HEADER = "x-meowio-pin"
         private const val MAX_ATTEMPTS = 10
+        /** Larger refused bodies are left unread; the connection then closes, as before. */
+        private const val MAX_SKIPPED_BODY_BYTES = 16L * 1024 * 1024
 
         /** A fresh six-digit PIN for one session of a setup page. */
         fun newPin(): String = (SecureRandom().nextInt(900_000) + 100_000).toString()
@@ -121,15 +151,17 @@ class LocalServerPinGuard(val pin: String = newPin()) {
       response=await realFetch(input,options);
       if(response.status===403){
         var state=null;try{state=(await response.clone().json()).status}catch(e){}
-        if(state==='locked'){if(!lockedShown){lockedShown=true;window.alert(LOCKED)}return response}
+        if(state==='locked'){if(!lockedShown){lockedShown=true;window.alert(LOCKED)}throw new TypeError('PIN locked')}
         return response;
       }
       if(response.status!==401)return response;
       var entered=await askPin(attempt===0&&!getPin()?ASK:WRONG);
-      if(entered===null||entered===undefined)return response;
+      if(entered===null||entered===undefined)throw new TypeError('PIN not entered');
       setPin(String(entered).trim());
     }
-    return response;
+    // A refused PIN is not page data: fail like a lost connection so no page reads the refusal
+    // as an empty list or saves over the TV's settings with it.
+    throw new TypeError('PIN refused');
   };
 })();
 </script>

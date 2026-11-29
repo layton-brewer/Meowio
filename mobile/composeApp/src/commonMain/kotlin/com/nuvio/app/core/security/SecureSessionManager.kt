@@ -29,6 +29,8 @@ internal class SecureSessionManager(
     override suspend fun saveSession(session: UserSession) {
         val sealed = sealedOrNull(session)
         if (sealed == null || !SecureSessionStore.write(sealed)) {
+            // An older encrypted copy would be loaded first, and its refresh token is already spent.
+            if (SecureSessionStore.isAvailable) runCatching { SecureSessionStore.write(null) }
             legacy.saveSession(session)
             return
         }

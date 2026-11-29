@@ -541,8 +541,18 @@ final class AccountStore: ObservableObject {
         }
         let store = ProfileScope.defaults(for: profileId)
         let localKey = settings.debridKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let local = "\(settings.debridService.rawValue)|\(localKey)"
-        let synced = store.string(forKey: "syncedDebrid")
+        // Only a fingerprint of the last synced key is kept, never the key itself.
+        func marker(_ service: String, _ key: String) -> String { "\(service)|\(SecretBox.fingerprint(key))" }
+        let local = marker(settings.debridService.rawValue, localKey)
+        var synced = store.string(forKey: "syncedDebrid")
+        if let old = synced, let bar = old.firstIndex(of: "|") {
+            // Older versions kept "service|key" in plain text: switch it to the fingerprint.
+            let oldKey = String(old[old.index(after: bar)...])
+            if !oldKey.isEmpty && !SecretBox.isFingerprint(oldKey) {
+                synced = marker(String(old[..<bar]), oldKey)
+                store.set(synced, forKey: "syncedDebrid")
+            }
+        }
         let remoteKey = key(settings.debridService)
         // First sync on this device: the account wins unless it has no key for this service.
         let pushLocal = settings.debridReady && remoteKey != localKey && (synced == nil ? remoteKey.isEmpty : local != synced)
@@ -558,7 +568,7 @@ final class AccountStore: ObservableObject {
             settings.debridService = other
             settings.debridKey = key(other)
         }
-        store.set("\(settings.debridService.rawValue)|\(settings.debridKey.trimmingCharacters(in: .whitespacesAndNewlines))",
+        store.set(marker(settings.debridService.rawValue, settings.debridKey.trimmingCharacters(in: .whitespacesAndNewlines)),
                   forKey: "syncedDebrid")
     }
 
