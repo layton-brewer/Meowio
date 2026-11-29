@@ -69,16 +69,16 @@ internal fun PlayerRuntimeController.preparePlaybackBeforeStart(
             // from the track selection above. This happens before
             // initializePlayer() because the renderers factory snapshots
             // subtitleDelayUs from _uiState.value.subtitleDelayMs on build.
-            currentVideoId?.takeIf { it.isNotBlank() }?.let { vid ->
-                val savedDelayMs = trackPreferenceDataStore.loadSubtitleDelayMs(vid)
-                if (savedDelayMs != null && savedDelayMs != 0) {
-                    subtitleDelayUs.set(savedDelayMs.toLong() * 1000L)
-                    _uiState.update { it.copy(subtitleDelayMs = savedDelayMs) }
-                    Log.d(
-                        PlayerRuntimeController.TAG,
-                        "TRACK_PREF load: restored subtitleDelayMs=$savedDelayMs for videoId=$vid"
-                    )
-                }
+            // Always set it, 0 included: a delay must not carry over from the previous episode.
+            val vid = currentVideoId?.takeIf { it.isNotBlank() }
+            val savedDelayMs = vid?.let { trackPreferenceDataStore.loadSubtitleDelayMs(it) } ?: 0
+            subtitleDelayUs.set(savedDelayMs.toLong() * 1000L)
+            _uiState.update { it.copy(subtitleDelayMs = savedDelayMs) }
+            if (savedDelayMs != 0) {
+                Log.d(
+                    PlayerRuntimeController.TAG,
+                    "TRACK_PREF load: restored subtitleDelayMs=$savedDelayMs for videoId=$vid"
+                )
             }
         } else {
             Log.d(

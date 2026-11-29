@@ -130,12 +130,26 @@ final class TraktStore: ObservableObject {
         store.set(expiresAt?.timeIntervalSince1970, forKey: "traktExpires")
     }
 
+    /// One refresh at a time: Trakt rotates the refresh token, so a second refresh sent with the old
+    /// token would be refused and sign the user out.
+    private var refreshTask: Task<Void, Never>?
+
     private func refreshIfNeeded() async {
+        if let running = refreshTask { await running.value; return }
         guard let refreshToken, let expiresAt, expiresAt.timeIntervalSinceNow < 86_400 else { return }
-        let r = await post("/oauth/token", Self.withSecret(["refresh_token": refreshToken, "client_id": Self.clientId, "grant_type": "refresh_token",
-                                            "redirect_uri": "urn:ietf:wg:oauth:2.0:oob"]), auth: false)
-        if r.status == 200, let obj = r.json as? [String: Any] { saveTokens(obj) }
-        else if r.status == 401 || r.status == 400 { signOut(); message = "Trakt signed out. Sign in again." }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let r = await self.post("/oauth/token", Self.withSecret(["refresh_token": refreshToken, "client_id": Self.clientId, "grant_type": "refresh_token",
+                                                     "redirect_uri": "urn:ietf:wg:oauth:2.0:oob"]), auth: false)
+            if r.status == 200, let obj = r.json as? [String: Any] { self.saveTokens(obj) }
+            else if (r.status == 401 || r.status == 400), self.refreshToken == refreshToken {
+                // Only when the token sent is still the current one; otherwise it was already rotated.
+                self.signOut(); self.message = "Trakt signed out. Sign in again."
+            }
+        }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
     }
 
     private func loadUser() async {
