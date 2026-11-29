@@ -285,6 +285,16 @@ final class SettingsStore: ObservableObject {
         customBackground = d.string(forKey: "customBackground") ?? "#120A14"
     }
 
+    /// The sealed value last written for each secret and the plain value it holds. Saving any
+    /// setting used to re-encrypt all three keys; now a key is sealed again only when it changed.
+    private var sealedSecrets: [String: (sealed: String, plain: String)] = [:]
+
+    private func saveSecret(_ value: String, forKey key: String) {
+        if let last = sealedSecrets[key], last.plain == value, store.string(forKey: key) == last.sealed { return }
+        store.setSecret(value, forKey: key)
+        if let sealed = store.string(forKey: key) { sealedSecrets[key] = (sealed, value) }
+    }
+
     private func save() {
         let d = store
         addonStore.set(addons, forKey: "addons")
@@ -303,11 +313,11 @@ final class SettingsStore: ObservableObject {
         d.set(liveVpnEnabled, forKey: "liveVpnEnabled")
         d.set(liveVpnProxy, forKey: "liveVpnProxy")
         d.set(liveTabVisible, forKey: "liveTabVisible")
-        d.setSecret(aiKey, forKey: "aiKey")
+        saveSecret(aiKey, forKey: "aiKey")
         d.set(aiModel, forKey: "aiModel")
-        d.setSecret(tmdbKey, forKey: "tmdbKey")
+        saveSecret(tmdbKey, forKey: "tmdbKey")
         d.set(debridService.rawValue, forKey: "debridService")
-        d.setSecret(debridKey, forKey: "debridKey")
+        saveSecret(debridKey, forKey: "debridKey")
         d.set(audioLanguage, forKey: "audioLanguage")
         d.set(subtitleLanguage, forKey: "subtitleLanguage")
         d.set(subtitlesOn, forKey: "subtitlesOn")
