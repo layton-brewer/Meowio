@@ -244,7 +244,15 @@ final class SettingsStore: ObservableObject {
         startupTimeout = d.object(forKey: "startupTimeout") as? Int ?? 20
         pinnedSources = d.stringArray(forKey: "pinnedSources") ?? []
         theme = MeowioTheme(rawValue: d.string(forKey: "theme") ?? "") ?? .meowio
-        if let data = d.data(forKey: "liveSources"), let list = try? JSONDecoder().decode([LiveSource].self, from: data) {
+        var unreadable: Set<String> = []
+        // Playlists hold Xtream logins, so they are kept sealed like the API keys.
+        if let json = d.secret(forKey: "liveSourcesSealed"), let data = json.data(using: .utf8),
+           let list = try? JSONDecoder().decode([LiveSource].self, from: data) {
+            liveSources = list
+        } else if d.string(forKey: "liveSourcesSealed") != nil {
+            unreadable.insert("liveSourcesSealed")
+            liveSources = []
+        } else if let data = d.data(forKey: "liveSources"), let list = try? JSONDecoder().decode([LiveSource].self, from: data) {
             liveSources = list
         } else if let data = d.data(forKey: "liveSource"), let s = try? JSONDecoder().decode(LiveSource.self, from: data) {
             liveSources = s.isEmpty ? [] : [s]
@@ -254,13 +262,13 @@ final class SettingsStore: ObservableObject {
             liveSources = []
         }
         liveVpnEnabled = d.object(forKey: "liveVpnEnabled") as? Bool ?? false
-        liveVpnProxy = d.string(forKey: "liveVpnProxy") ?? ""
+        liveVpnProxy = Self.loadSecret("liveVpnProxySealed", from: d, unreadable: &unreadable) ?? d.string(forKey: "liveVpnProxy") ?? ""
         liveTabVisible = d.object(forKey: "liveTabVisible") as? Bool ?? true
-        aiKey = d.secret(forKey: "aiKey") ?? ""
+        aiKey = Self.loadSecret("aiKey", from: d, unreadable: &unreadable) ?? ""
         aiModel = d.string(forKey: "aiModel") ?? ""
-        tmdbKey = d.secret(forKey: "tmdbKey") ?? ""
+        tmdbKey = Self.loadSecret("tmdbKey", from: d, unreadable: &unreadable) ?? ""
         debridService = DebridService(rawValue: d.string(forKey: "debridService") ?? "") ?? .none
-        debridKey = d.secret(forKey: "debridKey") ?? ""
+        debridKey = Self.loadSecret("debridKey", from: d, unreadable: &unreadable) ?? ""
         audioLanguage = d.string(forKey: "audioLanguage") ?? ""
         subtitleLanguage = d.string(forKey: "subtitleLanguage") ?? ""
         subtitlesOn = d.object(forKey: "subtitlesOn") as? Bool ?? false
@@ -283,13 +291,28 @@ final class SettingsStore: ObservableObject {
         ambientMinutes = d.object(forKey: "ambientMinutes") as? Int ?? 0
         customAccent = d.string(forKey: "customAccent") ?? "#FF5C9E"
         customBackground = d.string(forKey: "customBackground") ?? "#120A14"
+        unreadableSecrets = unreadable
     }
 
     /// The sealed value last written for each secret and the plain value it holds. Saving any
     /// setting used to re-encrypt all three keys; now a key is sealed again only when it changed.
     private var sealedSecrets: [String: (sealed: String, plain: String)] = [:]
 
+    /// Secrets that are stored but could not be opened (a Keychain hiccup). They are never overwritten
+    /// with an empty value, so the key is still there once the Keychain answers again.
+    private var unreadableSecrets: Set<String> = []
+
+    private static func loadSecret(_ key: String, from d: UserDefaults, unreadable: inout Set<String>) -> String? {
+        let value = d.secret(forKey: key)
+        if value == nil, let stored = d.string(forKey: key), !stored.isEmpty { unreadable.insert(key) }
+        return value
+    }
+
     private func saveSecret(_ value: String, forKey key: String) {
+        if unreadableSecrets.contains(key) {
+            if value.isEmpty { return }
+            unreadableSecrets.remove(key)
+        }
         if let last = sealedSecrets[key], last.plain == value, store.string(forKey: key) == last.sealed { return }
         store.setSecret(value, forKey: key)
         if let sealed = store.string(forKey: key) { sealedSecrets[key] = (sealed, value) }
@@ -309,9 +332,17 @@ final class SettingsStore: ObservableObject {
         d.set(startupTimeout, forKey: "startupTimeout")
         d.set(pinnedSources, forKey: "pinnedSources")
         d.set(theme.rawValue, forKey: "theme")
-        if let data = try? JSONEncoder().encode(liveSources) { d.set(data, forKey: "liveSources") }
+        if !(unreadableSecrets.contains("liveSourcesSealed") && liveSources.isEmpty),
+           let data = try? JSONEncoder().encode(liveSources), let json = String(data: data, encoding: .utf8) {
+            unreadableSecrets.remove("liveSourcesSealed")
+            saveSecret(json, forKey: "liveSourcesSealed")
+            for legacy in ["liveSources", "liveSource", "playlistURL"] where d.object(forKey: legacy) != nil {
+                d.removeObject(forKey: legacy)
+            }
+        }
         d.set(liveVpnEnabled, forKey: "liveVpnEnabled")
-        d.set(liveVpnProxy, forKey: "liveVpnProxy")
+        saveSecret(liveVpnProxy, forKey: "liveVpnProxySealed")
+        if d.object(forKey: "liveVpnProxy") != nil { d.removeObject(forKey: "liveVpnProxy") }
         d.set(liveTabVisible, forKey: "liveTabVisible")
         saveSecret(aiKey, forKey: "aiKey")
         d.set(aiModel, forKey: "aiModel")
