@@ -1,0 +1,199 @@
+name: Windows build
+
+# Builds the Meowio Windows app (EXE installer) from the Nuvio Desktop sources with the Meowio overlay applied,
+# then attaches it to the latest Meowio release so every download lives on one page.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - "apple/macos/**"
+      - "mobile/composeApp/src/commonMain/**"
+      - "mobile/composeApp/src/fullCommonMain/**"
+      - "native/**"
+      - "VERSION"
+      - ".github/workflows/windows.yml"
+  # Pull requests build the EXE as a compile check; only main attaches it to the release.
+  pull_request:
+    paths:
+      - "windows/**"
+      - "apple/macos/**"
+      - "mobile/composeApp/src/commonMain/**"
+      - "mobile/composeApp/src/fullCommonMain/**"
+      - "native/**"
+      - "VERSION"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+# Builds attach to the "Meowio v<VERSION>" release page; the version is read from the VERSION file.
+# The Windows runner only builds; the wait for the release page and the upload run on a cheap Linux runner.
+
+# Read-only by default; only the jobs that attach files to the release get write access.
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  exe:
+    name: Build Windows EXE (x64)
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      WEBVIEW2_VERSION: 1.0.4078.44
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Build steps run third-party code; keep the job token out of .git/config.
+          persist-credentials: false
+
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+
+      - name: Fetch desktop sources
+        shell: bash
+        run: |
+          # Pinned to a Nuvio Desktop release tag so the Meowio overlay lands on the sources it was merged against.
+          export GIT_LFS_SKIP_SMUDGE=1
+          git init desktop
+          cd desktop
+          git remote add origin https://github.com/NuvioMedia/NuvioDesktop.git
+          # Tag 0.1.38-alpha, pinned by commit because a tag can be moved.
+          git fetch --depth 1 origin 35bdb2a77ca86b4141588832a3fc3ca0c80bfc4d
+          git checkout --force FETCH_HEAD
+          unset GIT_LFS_SKIP_SMUDGE
+          git lfs install --local
+          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
+          size="$(wc -c < composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll)"
+          echo "libmpv-2.dll is $size bytes"
+          test "$size" -gt 1000000
+
+      - name: Apply Meowio branding and overlay
+        shell: bash
+        run: ./apple/macos/apply-overlay.sh desktop
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: native/livetv-vpn/go.sum
+      - name: Build Live TV VPN helper
+        shell: bash
+        run: bash native/livetv-vpn/build-desktop.sh windows x86_64 desktop
+
+      - name: Install WebView2 SDK
+        shell: pwsh
+        run: |
+          nuget install Microsoft.Web.WebView2 `
+            -Version $env:WEBVIEW2_VERSION `
+            -OutputDirectory "$env:RUNNER_TEMP\nuget" `
+            -DirectDownload `
+            -NonInteractive `
+            -NoCache
+          $webView2Root = Join-Path $env:RUNNER_TEMP "nuget\Microsoft.Web.WebView2.$env:WEBVIEW2_VERSION"
+          if (-not (Test-Path (Join-Path $webView2Root "build\native\x64\WebView2Loader.dll.lib"))) {
+            throw "WebView2 SDK was not found at $webView2Root"
+          }
+          "WEBVIEW2_ROOT=$webView2Root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build EXE
+        working-directory: desktop
+        shell: pwsh
+        env:
+          # Same optional account server as the phone and iPhone builds; empty when the secrets are not set.
+          NUVIO_SUPABASE_URL: ${{ secrets.NUVIO_SUPABASE_URL }}
+          NUVIO_SUPABASE_ANON_KEY: ${{ secrets.NUVIO_SUPABASE_ANON_KEY }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          SIMKL_CLIENT_ID: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_API_KEY: ${{ secrets.MDBLIST_API_KEY }}
+          PREMIUMIZE_CLIENT_ID: ${{ secrets.PREMIUMIZE_CLIENT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          INTRODB_API_URL: ${{ secrets.INTRODB_API_URL }}
+        run: |
+          $lines = @("NUVIO_SUPABASE_URL=$env:NUVIO_SUPABASE_URL", "NUVIO_SUPABASE_ANON_KEY=$env:NUVIO_SUPABASE_ANON_KEY")
+          # Tracking keys are added only when the repository secrets exist; otherwise the app shows "Not set up yet".
+          foreach ($pair in @(@("TRAKT_CLIENT_ID", $env:TRAKT_CLIENT_ID), @("TRAKT_CLIENT_SECRET", $env:TRAKT_CLIENT_SECRET), @("SIMKL_CLIENT_ID", $env:SIMKL_CLIENT_ID), @("MDBLIST_CLIENT_ID", $env:MDBLIST_API_KEY), @("TMDB_API_KEY", $env:TMDB_API_KEY), @("PREMIUMIZE_CLIENT_ID", $env:PREMIUMIZE_CLIENT_ID))) {
+            if ($pair[1]) { $lines += ($pair[0] + "=" + $pair[1]) }
+          }
+          # Skip intro/recap/credits timings: IntroDB reads are anonymous, so the public API is the default.
+          $introDb = if ($env:INTRODB_API_URL) { $env:INTRODB_API_URL } else { "https://api.introdb.app/" }
+          $lines += ("INTRODB_API_URL=" + $introDb)
+          ($lines -join "`n") + "`n" | Set-Content local.properties -NoNewline
+          & .\gradlew.bat `
+            :composeApp:packageReleaseExe `
+            "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" `
+            "-Pcompose.desktop.packaging.checkJdkVendor=false" `
+            "-Pnuvio.desktop.versionName=$($env:MEOWIO_TAG.TrimStart('v'))" `
+            --no-configuration-cache `
+            --no-daemon `
+            --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect EXE
+        shell: bash
+        run: |
+          mkdir -p out
+          exe="$(find desktop/composeApp/build -path "*main-release/exe/*" -name "*.exe" | head -n 1)"
+          echo "Found: $exe"
+          test -n "$exe"
+          cp "$exe" out/Meowio-windows-x64.exe
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Meowio-windows-x64
+          path: out/Meowio-windows-x64.exe
+          retention-days: 14
+
+  attach:
+    name: Attach to this version's Meowio release
+    needs: [exe]
+    # Only main publishes. Other branches keep their build as a workflow artifact.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: VERSION
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Read Meowio version
+        shell: bash
+        # The version lives in one place: the VERSION file at the repository root.
+        run: echo "MEOWIO_TAG=v$(tr -d '[:space:]' < "$GITHUB_WORKSPACE/VERSION")" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Meowio-windows-x64
+          path: out
+      - name: Attach Meowio-windows-x64.exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Wait up to 80 minutes for this version's release page (the Android build creates it), then attach.
+          for i in $(seq 1 80); do gh release view "$MEOWIO_TAG" >/dev/null 2>&1 && break; sleep 60; done
+          # The Android release step carries older builds over right after it creates the page; let it finish,
+          # then upload and confirm the file is really on the page (a concurrent carry-over can drop it).
+          sleep 240
+          for i in 1 2 3 4 5 6; do
+            gh release upload "$MEOWIO_TAG" out/Meowio-windows-x64.exe --clobber || true
+            sleep 20
+            # The file on the page must be this build (same size), not just a file with this name.
+            [ "$(gh release view "$MEOWIO_TAG" --json assets -q ".assets[] | select(.state == \"uploaded\" and .name == \"$(basename out/Meowio-windows-x64.exe)\") | .size")" = "$(wc -c < out/Meowio-windows-x64.exe | tr -d ' ')" ] && exit 0
+            sleep 40
+          done
+          exit 1
