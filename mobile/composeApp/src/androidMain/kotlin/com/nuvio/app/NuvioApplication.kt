@@ -26,6 +26,12 @@ import io.ktor.client.engine.okhttp.OkHttp
  */
 class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
+    override fun onCreate() {
+        super.onCreate()
+        // Ready before anything loads the account session, so it is read from encrypted storage.
+        com.nuvio.app.core.security.SecureSessionStore.initialize(this)
+    }
+
     override fun newImageLoader(context: android.content.Context): ImageLoader {
         return ImageLoader.Builder(context)
             .crossfade(true)

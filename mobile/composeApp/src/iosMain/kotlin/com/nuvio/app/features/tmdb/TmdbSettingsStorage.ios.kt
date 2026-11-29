@@ -1,5 +1,7 @@
 package com.nuvio.app.features.tmdb
 
+import com.nuvio.app.core.security.readSecret
+import com.nuvio.app.core.security.SecretCipher
 import com.nuvio.app.core.sync.decodeSyncBoolean
 import com.nuvio.app.core.sync.decodeSyncString
 import com.nuvio.app.core.sync.encodeSyncBoolean
@@ -47,11 +49,15 @@ actual object TmdbSettingsStorage {
         saveBoolean(enabledKey, enabled)
     }
 
-    actual fun loadApiKey(): String? =
-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(apiKeyKey))
+    actual fun loadApiKey(): String? {
+        val key = ProfileScopedKey.of(apiKeyKey)
+        return readSecret(NSUserDefaults.standardUserDefaults.stringForKey(key)) { sealed ->
+            NSUserDefaults.standardUserDefaults.setObject(sealed, forKey = key)
+        }
+    }
 
     actual fun saveApiKey(apiKey: String) {
-        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.of(apiKeyKey))
+        NSUserDefaults.standardUserDefaults.setObject(SecretCipher.seal(apiKey), forKey = ProfileScopedKey.of(apiKeyKey))
     }
 
     actual fun loadLanguage(): String? =

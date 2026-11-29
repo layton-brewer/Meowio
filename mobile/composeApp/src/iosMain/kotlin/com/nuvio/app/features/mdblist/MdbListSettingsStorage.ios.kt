@@ -1,5 +1,7 @@
 package com.nuvio.app.features.mdblist
 
+import com.nuvio.app.core.security.readSecret
+import com.nuvio.app.core.security.SecretCipher
 import com.nuvio.app.core.sync.decodeSyncBoolean
 import com.nuvio.app.core.sync.decodeSyncString
 import com.nuvio.app.core.sync.encodeSyncBoolean
@@ -42,11 +44,15 @@ actual object MdbListSettingsStorage {
         saveBoolean(enabledKey, enabled)
     }
 
-    actual fun loadApiKey(): String? =
-        NSUserDefaults.standardUserDefaults.stringForKey(ProfileScopedKey.of(apiKey))
+    actual fun loadApiKey(): String? {
+        val key = ProfileScopedKey.of(apiKey)
+        return readSecret(NSUserDefaults.standardUserDefaults.stringForKey(key)) { sealed ->
+            NSUserDefaults.standardUserDefaults.setObject(sealed, forKey = key)
+        }
+    }
 
     actual fun saveApiKey(apiKey: String) {
-        NSUserDefaults.standardUserDefaults.setObject(apiKey, forKey = ProfileScopedKey.of(this.apiKey))
+        NSUserDefaults.standardUserDefaults.setObject(SecretCipher.seal(apiKey), forKey = ProfileScopedKey.of(this.apiKey))
     }
 
     actual fun loadUseImdb(): Boolean? = loadBoolean(useImdbKey)

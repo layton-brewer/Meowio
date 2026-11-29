@@ -1,5 +1,7 @@
 package com.nuvio.app.features.trakt
 
+import com.nuvio.app.core.security.readSecret
+import com.nuvio.app.core.security.SecretCipher
 import android.content.Context
 import android.content.SharedPreferences
 import com.nuvio.app.core.storage.ProfileScopedKey
@@ -14,13 +16,17 @@ internal actual object TraktAuthStorage {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
 
-    actual fun loadPayload(profileId: Int): String? =
-        preferences?.getString(ProfileScopedKey.of(payloadKey, profileId), null)
+    actual fun loadPayload(profileId: Int): String? {
+        val key = ProfileScopedKey.of(payloadKey, profileId)
+        return readSecret(preferences?.getString(key, null)) { sealed ->
+            preferences?.edit()?.putString(key, sealed)?.apply()
+        }
+    }
 
     actual fun savePayload(profileId: Int, payload: String) {
         preferences
             ?.edit()
-            ?.putString(ProfileScopedKey.of(payloadKey, profileId), payload)
+            ?.putString(ProfileScopedKey.of(payloadKey, profileId), SecretCipher.seal(payload))
             ?.apply()
     }
 
