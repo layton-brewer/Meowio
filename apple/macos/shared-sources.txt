@@ -203,3 +203,5 @@ commonMain/kotlin/com/nuvio/app/features/trakt/TraktRelatedRepository.kt
 commonMain/kotlin/com/nuvio/app/features/player/StillWatching.kt
 commonMain/kotlin/com/nuvio/app/features/settings/PlaybackUpNextSettings.kt
 commonMain/composeResources/values/strings_still_watching.xml
+commonMain/kotlin/com/nuvio/app/core/sync/CrossDeviceSettings.kt
+commonMain/kotlin/com/nuvio/app/core/sync/CrossDeviceSettingsSync.kt

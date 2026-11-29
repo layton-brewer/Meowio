@@ -68,6 +68,11 @@ private const val FOREGROUND_PULL_DELAY_MS = 2500L
 private const val FOREGROUND_PULL_MIN_INTERVAL_MS = 60_000L
 private const val SETTINGS_SYNC_PLATFORM = "tv"
 private const val PLAYER_SETTINGS_FEATURE = "player_settings"
+/** This device's memory of the settings shared with the phone and desktop apps; never synced itself. */
+private const val CROSS_DEVICE_STATE_FEATURE = "cross_device_settings"
+private const val CROSS_DEVICE_STATE_KEY = "state"
+/** The other kinds of Meowio app whose settings copies hold a [CrossDeviceSettings] section. */
+private val crossDeviceOtherPlatforms = listOf("mobile", "desktop")
 
 private val catalogKeysExcludedFromProfileSettingsBlob = setOf(
     "home_catalog_order_keys",
@@ -248,6 +253,15 @@ class ProfileSettingsSyncService @Inject constructor(
     private suspend fun pushProfileSettingsToRemote(profileId: Int): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             try {
+                // Apple TV and other Android TVs write shared settings into this same copy;
+                // take any newer ones first so this push does not drop them.
+                runCatching {
+                    syncCrossDeviceSettings(
+                        profileId = profileId,
+                        ownSection = pullProfileFromRemote(profileId)?.get(CrossDeviceSettings.SECTION_KEY),
+                        includeOtherPlatforms = false
+                    )
+                }.onFailure { Log.w(TAG, "Could not merge shared settings before pushing", it) }
                 pushProfileToRemote(profileId)
                 Log.d(TAG, "Pushed profile settings blob for profile $profileId")
                 Result.success(Unit)
@@ -265,28 +279,144 @@ class ProfileSettingsSyncService @Inject constructor(
                 val inheritedPluginSettingsApplied = pullInheritedPluginSettings(profileId)
                 val blob = pullProfileFromRemote(profileId)
                 lastForegroundPullAtMs = SystemClock.elapsedRealtime()
-                if (blob == null) {
-                    Log.d(TAG, "No remote profile settings blob for profile $profileId; keeping local settings")
-                    return@withLock Result.success(inheritedPluginSettingsApplied)
-                }
-
-                val featuresJson = blob["features"]?.jsonObject
-                    ?: return@withLock Result.success(inheritedPluginSettingsApplied)
-                val remoteSignature = buildSettingsSignature(featuresJson)
-                val localSignature = buildSettingsSignature(profileId)
-                if (remoteSignature == localSignature) {
-                    Log.d(TAG, "Remote profile settings already match local for profile $profileId")
-                    return@withLock Result.success(inheritedPluginSettingsApplied)
-                }
-
-                applySettingsBlob(profileId, featuresJson, remoteSignature)
-                Log.d(TAG, "Applied remote profile settings blob for profile $profileId")
-                Result.success(true)
+                // Note edits made on this TV first, so settings the copy below brings in
+                // are not taken for local edits.
+                runCatching { stampCrossDeviceState(profileId) }
+                val ownApplied = applyOwnRemoteBlob(profileId, blob)
+                if (ownApplied) runCatching { settleCrossDeviceState(profileId) }
+                val sharedApplied = runCatching {
+                    syncCrossDeviceSettings(profileId, blob?.get(CrossDeviceSettings.SECTION_KEY))
+                }.onFailure { Log.w(TAG, "Could not sync settings shared with other devices", it) }
+                    .getOrDefault(false)
+                Result.success(inheritedPluginSettingsApplied || ownApplied || sharedApplied)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to pull profile settings blob", e)
                 Result.failure(e)
             }
         }
+    }
+
+    /** Applies this platform's own settings copy. True when it changed anything. */
+    private suspend fun applyOwnRemoteBlob(profileId: Int, blob: JsonObject?): Boolean {
+        if (blob == null) {
+            Log.d(TAG, "No remote profile settings blob for profile $profileId; keeping local settings")
+            return false
+        }
+        val featuresJson = blob["features"] as? JsonObject ?: return false
+        val remoteSignature = buildSettingsSignature(featuresJson)
+        val localSignature = buildSettingsSignature(profileId)
+        if (remoteSignature == localSignature) {
+            Log.d(TAG, "Remote profile settings already match local for profile $profileId")
+            return false
+        }
+        applySettingsBlob(profileId, featuresJson, remoteSignature)
+        Log.d(TAG, "Applied remote profile settings blob for profile $profileId")
+        return true
+    }
+
+    private suspend fun crossDeviceFeatures(profileId: Int): Map<String, JsonObject> =
+        CrossDeviceSettings.features(CrossDeviceSettings.Side.TV)
+            .associateWith { feature -> encodeFeature(profileId, feature) }
+
+    private suspend fun loadCrossDeviceState(profileId: Int): CrossDeviceSettings.State? {
+        val prefs = profileDataStoreFactory.get(profileId, CROSS_DEVICE_STATE_FEATURE).data.first()
+        val text = prefs[stringPreferencesKey(CROSS_DEVICE_STATE_KEY)] ?: return null
+        return CrossDeviceSettings.fromJson(runCatching { Json.parseToJsonElement(text) }.getOrNull())
+    }
+
+    private suspend fun saveCrossDeviceState(profileId: Int, state: CrossDeviceSettings.State) {
+        profileDataStoreFactory.get(profileId, CROSS_DEVICE_STATE_FEATURE).edit { prefs ->
+            prefs[stringPreferencesKey(CROSS_DEVICE_STATE_KEY)] = CrossDeviceSettings.toJson(state).toString()
+        }
+    }
+
+    /** Notes settings edited on this TV since last time (stamped now) and returns the result. */
+    private suspend fun stampCrossDeviceState(profileId: Int): CrossDeviceSettings.State {
+        val current = CrossDeviceSettings.read(crossDeviceFeatures(profileId), CrossDeviceSettings.Side.TV)
+        val stamped = CrossDeviceSettings.stamp(loadCrossDeviceState(profileId), current, System.currentTimeMillis())
+        saveCrossDeviceState(profileId, stamped)
+        return stamped
+    }
+
+    /** Keeps the change times, but takes the shared values as this TV now stores them. */
+    private suspend fun settleCrossDeviceState(profileId: Int) {
+        val state = loadCrossDeviceState(profileId) ?: return
+        val current = CrossDeviceSettings.read(crossDeviceFeatures(profileId), CrossDeviceSettings.Side.TV)
+        saveCrossDeviceState(profileId, state.copy(values = current))
+    }
+
+    private suspend fun pullCrossDeviceSection(profileId: Int, platform: String): JsonElement? {
+        val params = buildJsonObject {
+            put("p_profile_id", profileId)
+            put("p_platform", platform)
+        }
+        val response = withJwtRefreshRetry {
+            postgrest.rpc("sync_pull_profile_settings_blob", params)
+        }
+        return response.decodeList<SupabaseProfileSettingsBlob>().firstOrNull()
+            ?.settingsJson
+            ?.get(CrossDeviceSettings.SECTION_KEY)
+    }
+
+    /**
+     * Takes the settings this TV shares with the phone and desktop apps ([CrossDeviceSettings])
+     * that were changed on another device more recently than here. [ownSection] is the shared
+     * section of this platform's own copy, which Apple TV and other Android TVs write to.
+     * True when it changed anything.
+     */
+    private suspend fun syncCrossDeviceSettings(
+        profileId: Int,
+        ownSection: JsonElement?,
+        includeOtherPlatforms: Boolean = true
+    ): Boolean {
+        val local = stampCrossDeviceState(profileId)
+        val others = buildList {
+            CrossDeviceSettings.fromJson(ownSection)?.let { add(it) }
+            if (includeOtherPlatforms) {
+                crossDeviceOtherPlatforms.forEach { platform ->
+                    runCatching { pullCrossDeviceSection(profileId, platform) }
+                        .onFailure { Log.w(TAG, "Could not read the $platform settings for profile $profileId", it) }
+                        .getOrNull()
+                        ?.let(CrossDeviceSettings::fromJson)
+                        ?.let { add(it) }
+                }
+            }
+        }
+        val merged = CrossDeviceSettings.merge(local, others)
+        val incoming = CrossDeviceSettings.incoming(local, merged)
+        saveCrossDeviceState(profileId, merged)
+        if (incoming.isEmpty()) return false
+
+        val changed = CrossDeviceSettings.write(
+            crossDeviceFeatures(profileId),
+            CrossDeviceSettings.Side.TV,
+            incoming
+        )
+        applyingRemoteBlob = true
+        try {
+            changed.forEach { (feature, featureJson) ->
+                val keyNames = CrossDeviceSettings.entries
+                    .map { it.slot(CrossDeviceSettings.Side.TV) }
+                    .filter { it.feature == feature }
+                    .map { it.key }
+                profileDataStoreFactory.get(profileId, feature).edit { prefs ->
+                    keyNames.forEach { keyName ->
+                        val encoded = featureJson[keyName]
+                        if (encoded == null) {
+                            // Keys are matched by name, so this clears the setting whatever its type.
+                            prefs.remove(stringPreferencesKey(keyName))
+                        } else {
+                            applyEncodedPreference(prefs, keyName, encoded)
+                        }
+                    }
+                }
+            }
+        } finally {
+            applyingRemoteBlob = false
+        }
+        settleCrossDeviceState(profileId)
+        Log.d(TAG, "Took ${incoming.size} setting(s) changed on another device for profile $profileId")
+        return true
     }
 
     suspend fun copyProfileSetup(
@@ -407,7 +537,15 @@ class ProfileSettingsSyncService @Inject constructor(
         profileId: Int,
         settingsJson: JsonObject? = null
     ) {
-        val resolvedSettingsJson = settingsJson ?: exportSettingsBlob(profileId)
+        val baseSettingsJson = settingsJson ?: exportSettingsBlob(profileId)
+        val sharedSection = runCatching { CrossDeviceSettings.toJson(stampCrossDeviceState(profileId)) }
+            .onFailure { Log.w(TAG, "Could not prepare settings shared with other devices", it) }
+            .getOrNull()
+        val resolvedSettingsJson = if (sharedSection == null) {
+            baseSettingsJson
+        } else {
+            JsonObject(baseSettingsJson + (CrossDeviceSettings.SECTION_KEY to sharedSection))
+        }
         val params = buildJsonObject {
             put("p_profile_id", profileId)
             put("p_settings_json", resolvedSettingsJson)

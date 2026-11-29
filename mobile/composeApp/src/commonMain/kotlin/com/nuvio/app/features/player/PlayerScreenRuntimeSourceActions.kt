@@ -554,16 +554,29 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(downloadItem: Downloa
     controlsVisible = true
 }
 
+/** At most this many extra auto-play attempts at the end of an episode, so a failing one cannot loop. */
+internal const val NEXT_EPISODE_AUTO_ADVANCE_MAX_RETRIES = 2
+
+/**
+ * The episode has played to its end. Unlike [isAtNextEpisodeThreshold] this ignores a buffering flag
+ * the engine may still report at the very end, so the Next Episode card and auto-play hold there.
+ */
+internal fun PlayerScreenRuntime.isNextEpisodeCardHeldAtEnd(): Boolean =
+    playbackSnapshotKey == activePlaybackKey && playbackSnapshot.isEnded && initialSeekApplied &&
+        errorMessage == null && !com.nuvio.app.features.watching.domain.isShortPlaceholderDuration(playbackSnapshot.durationMs)
+
 internal fun PlayerScreenRuntime.playNextEpisode(automatic: Boolean = false) {
     if (nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) return
     nextEpisodePreloadTriggered = false
     val playbackKey = activePlaybackKey
     val nextVideoId = nextEpisodeInfo?.takeIf { it.hasAired }?.videoId ?: return
+    // Auto-play stays wanted while the card is up. Once the episode has ended a brief buffering
+    // flag or the end-of-file state must not drop the switch the countdown just announced.
     fun isCurrentRequest(): Boolean = playbackKey == activePlaybackKey &&
         nextEpisodeInfo?.videoId == nextVideoId &&
         (!automatic || (
             playerSettingsUiState.streamAutoPlayNextEpisodeEnabled &&
-                !nextEpisodeCardDismissed && isAtNextEpisodeThreshold()
+                !nextEpisodeCardDismissed && (isAtNextEpisodeThreshold() || isNextEpisodeCardHeldAtEnd())
             ))
     if (!isCurrentRequest()) return
     if (automatic) {

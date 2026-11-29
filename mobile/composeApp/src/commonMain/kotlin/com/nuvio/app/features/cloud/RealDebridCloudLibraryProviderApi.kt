@@ -86,6 +86,12 @@ internal class RealDebridCloudLibraryProviderApi : CloudLibraryProviderApi {
 /** Real-Debrid's own reason ("hoster_unavailable", "too_many_requests"...) in plain words. */
 internal fun realDebridErrorText(status: Int, rawBody: String): String {
     val code = Regex("\"error\"\\s*:\\s*\"([^\"]+)\"").find(rawBody)?.groupValues?.get(1)
+    when (code) {
+        // Real-Debrid took the file down after a copyright claim; retrying it never helps.
+        "infringing_file" -> return "Real-Debrid has blocked this file after a copyright claim"
+        "hoster_unavailable", "hoster_not_free" -> return "Real-Debrid can't reach this file's host right now"
+        "file_unavailable", "unavailable_file" -> return "Real-Debrid no longer has this file"
+    }
     val reason = code?.replace('_', ' ') ?: "HTTP $status"
     return "Real-Debrid: $reason"
 }

@@ -55,6 +55,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -118,47 +119,11 @@ object ProfileSettingsSync {
             }
             isServerSyncInFlight = true
             try {
-                val localBlob = exportSettingsBlob()
-                if (ProfileRepository.activeProfileId != profileId) return@withLock false
-                val localSignature = buildSignature(localBlob)
-
-                val params = buildJsonObject {
-                    put("p_profile_id", profileId)
-                    put("p_platform", MOBILE_SYNC_PLATFORM)
-                }
-                val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_settings_blob", params)
-                if (ProfileRepository.activeProfileId != profileId) return@withLock false
-                val response = result.decodeList<SettingsBlobResponse>().firstOrNull()
-                val remoteJson = response?.settingsJson
-
-                if (remoteJson == null) {
-                    log.i { "pull(profileId=$profileId) — no remote settings blob found" }
-                    return@withLock false
-                }
-
-                isApplyingRemoteBlob = true
-                try {
-                    val remoteBlob = runCatching {
-                        json.decodeFromJsonElement(MobileProfileSettingsBlob.serializer(), remoteJson)
-                    }.getOrElse { error ->
-                        log.e(error) { "pull(profileId=$profileId) — failed to decode remote settings blob" }
-                        return@withLock false
-                    }
-                    val remoteSignature = buildSignature(remoteBlob)
-                    if (remoteSignature == localSignature) {
-                        log.d { "pull(profileId=$profileId) — remote matches local" }
-                        return@withLock false
-                    }
-
-                    if (ProfileRepository.activeProfileId != profileId) return@withLock false
-                    applyRemoteBlob(remoteBlob)
-                    skipNextPushSignature = currentObservedStateSignature()
-                } finally {
-                    isApplyingRemoteBlob = false
-                }
-
-                log.i { "pull(profileId=$profileId) — applied remote settings blob" }
-                true
+                var ownSection: JsonElement? = null
+                val appliedOwn = pullOwnBlobLocked(profileId) { ownSection = it }
+                if (ProfileRepository.activeProfileId != profileId) return@withLock appliedOwn
+                val appliedShared = pullCrossDeviceLocked(profileId, ownSection)
+                appliedOwn || appliedShared
             } catch (error: Exception) {
                 log.e(error) { "pull(profileId=$profileId) — FAILED" }
                 false
@@ -166,6 +131,80 @@ object ProfileSettingsSync {
                 isServerSyncInFlight = false
             }
         }
+    }
+
+    /** Takes this platform's own settings copy from the account. True when it changed anything. */
+    private suspend fun pullOwnBlobLocked(profileId: Int, onSection: (JsonElement?) -> Unit): Boolean {
+        val localBlob = exportSettingsBlob()
+        if (ProfileRepository.activeProfileId != profileId) return false
+        val localSignature = buildSignature(localBlob)
+
+        val params = buildJsonObject {
+            put("p_profile_id", profileId)
+            put("p_platform", MOBILE_SYNC_PLATFORM)
+        }
+        val result = SupabaseProvider.client.postgrest.rpc("sync_pull_profile_settings_blob", params)
+        if (ProfileRepository.activeProfileId != profileId) return false
+        val response = result.decodeList<SettingsBlobResponse>().firstOrNull()
+        val remoteJson = response?.settingsJson
+
+        if (remoteJson == null) {
+            log.i { "pull(profileId=$profileId) — no remote settings blob found" }
+            return false
+        }
+        onSection(remoteJson[CrossDeviceSettings.SECTION_KEY])
+
+        isApplyingRemoteBlob = true
+        try {
+            val remoteBlob = runCatching {
+                json.decodeFromJsonElement(MobileProfileSettingsBlob.serializer(), remoteJson)
+            }.getOrElse { error ->
+                log.e(error) { "pull(profileId=$profileId) — failed to decode remote settings blob" }
+                return false
+            }
+            val remoteSignature = buildSignature(remoteBlob)
+            if (remoteSignature == localSignature) {
+                log.d { "pull(profileId=$profileId) — remote matches local" }
+                return false
+            }
+
+            if (ProfileRepository.activeProfileId != profileId) return false
+            // Note edits made on this device first, so settings this copy brings in
+            // are not taken for local edits.
+            CrossDeviceSettingsSync.stampLocal(profileId, localBlob.features.crossDeviceFeatures())
+            applyRemoteBlob(remoteBlob)
+            CrossDeviceSettingsSync.settle(profileId, exportSettingsBlob().features.crossDeviceFeatures())
+            skipNextPushSignature = currentObservedStateSignature()
+        } finally {
+            isApplyingRemoteBlob = false
+        }
+
+        log.i { "pull(profileId=$profileId) — applied remote settings blob" }
+        return true
+    }
+
+    /**
+     * Takes the settings shared with the account's other kinds of device (Android TV, the phone,
+     * the desktop app) that were changed there more recently than here. True when it changed anything.
+     * The merged values go back up with the next push, so this device's own copy carries them too.
+     */
+    private suspend fun pullCrossDeviceLocked(profileId: Int, ownSection: JsonElement?): Boolean {
+        val localBlob = exportSettingsBlob()
+        val incoming = CrossDeviceSettingsSync.pullIncoming(
+            profileId = profileId,
+            ownPlatform = MOBILE_SYNC_PLATFORM,
+            ownSection = ownSection,
+            features = localBlob.features.crossDeviceFeatures(),
+        )
+        if (incoming.isEmpty() || ProfileRepository.activeProfileId != profileId) return false
+        isApplyingRemoteBlob = true
+        try {
+            applyRemoteBlob(localBlob.copy(features = localBlob.features.withCrossDevice(incoming)))
+            CrossDeviceSettingsSync.settle(profileId, exportSettingsBlob().features.crossDeviceFeatures())
+        } finally {
+            isApplyingRemoteBlob = false
+        }
+        return true
     }
 
     suspend fun pushCurrentProfileToRemote(): Boolean {
@@ -232,7 +271,8 @@ object ProfileSettingsSync {
         val params = buildJsonObject {
             put("p_profile_id", profileId)
             put("p_platform", MOBILE_SYNC_PLATFORM)
-            put("p_settings_json", json.encodeToJsonElement(MobileProfileSettingsBlob.serializer(), blob))
+            val shared = CrossDeviceSettingsSync.sectionForPush(profileId, blob.features.crossDeviceFeatures())
+            put("p_settings_json", json.encodeToJsonElement(MobileProfileSettingsBlob.serializer(), blob.copy(shared = shared)))
             putSyncOriginClientId()
         }
         SupabaseProvider.client.postgrest.rpc("sync_push_profile_settings_blob", params)
@@ -457,7 +497,37 @@ object ProfileSettingsSync {
     }
 
     private fun buildSignature(blob: MobileProfileSettingsBlob): String =
-        json.encodeToString(MobileProfileSettingsBlob.serializer(), blob)
+        json.encodeToString(MobileProfileSettingsBlob.serializer(), blob.copy(shared = null))
+
+    /** This device's settings, in the feature form [CrossDeviceSettings] reads. */
+    private fun MobileProfileSettingsFeatures.crossDeviceFeatures(): Map<String, JsonObject> = mapOf(
+        "theme_settings" to themeSettings,
+        "player_settings" to playerSettings,
+        "debrid_settings" to debridSettings,
+        "tmdb_settings" to tmdbSettings,
+        "mdblist_settings" to mdbListSettings,
+        "stream_badge_settings" to streamBadgeSettings,
+        CrossDeviceSettings.CUSTOM_POSTER to buildJsonObject {
+            customPosterUrlPattern.takeIf { it.isNotBlank() }?.let {
+                put(CUSTOM_POSTER_PATTERN_KEY, encodeSyncString(it))
+            }
+        },
+    )
+
+    /** These settings with the features [CrossDeviceSettings.write] changed swapped in. */
+    private fun MobileProfileSettingsFeatures.withCrossDevice(
+        changed: Map<String, JsonObject>,
+    ): MobileProfileSettingsFeatures = copy(
+        themeSettings = changed["theme_settings"] ?: themeSettings,
+        playerSettings = changed["player_settings"] ?: playerSettings,
+        debridSettings = changed["debrid_settings"] ?: debridSettings,
+        tmdbSettings = changed["tmdb_settings"] ?: tmdbSettings,
+        mdbListSettings = changed["mdblist_settings"] ?: mdbListSettings,
+        streamBadgeSettings = changed["stream_badge_settings"] ?: streamBadgeSettings,
+        customPosterUrlPattern = changed[CrossDeviceSettings.CUSTOM_POSTER]
+            ?.let { it.decodeSyncString(CUSTOM_POSTER_PATTERN_KEY).orEmpty() }
+            ?: customPosterUrlPattern,
+    )
 
     private fun currentObservedStateSignature(): String = buildSignature(exportSettingsBlob())
 
@@ -467,7 +537,11 @@ object ProfileSettingsSync {
 private data class MobileProfileSettingsBlob(
     val version: Int = 4,
     val features: MobileProfileSettingsFeatures = MobileProfileSettingsFeatures(),
+    /** Settings shared with the account's other kinds of device; see [CrossDeviceSettings]. */
+    @SerialName(CrossDeviceSettings.SECTION_KEY) val shared: JsonObject? = null,
 )
+
+private const val CUSTOM_POSTER_PATTERN_KEY = "custom_poster_url_pattern"
 
 @Serializable
 private data class MobileProfileSettingsFeatures(
