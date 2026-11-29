@@ -96,6 +96,9 @@ class TraktAuthDataStore @Inject constructor(
 
     val isEffectivelyAuthenticated: Flow<Boolean> = isAuthenticated
 
+    /** The profile open right now; long Trakt calls capture it so their result goes to the right profile. */
+    fun activeProfileId(): Int = profileManager.activeProfileId.value
+
     suspend fun getCurrentState(): TraktAuthState {
         return getCurrentState(profileManager.activeProfileId.value)
     }
@@ -118,8 +121,8 @@ class TraktAuthDataStore @Inject constructor(
         )
     }
 
-    suspend fun saveToken(token: TraktTokenResponseDto) {
-        store().edit { preferences ->
+    suspend fun saveToken(token: TraktTokenResponseDto, profileId: Int = profileManager.activeProfileId.value) {
+        store(profileId).edit { preferences ->
             preferences[accessTokenKey] = SecretCipher.seal(token.accessToken)
             preferences[refreshTokenKey] = SecretCipher.seal(token.refreshToken)
             preferences[tokenTypeKey] = token.tokenType
@@ -154,14 +157,14 @@ class TraktAuthDataStore @Inject constructor(
         }
     }
 
-    suspend fun updatePollInterval(seconds: Int) {
-        store().edit { preferences ->
+    suspend fun updatePollInterval(seconds: Int, profileId: Int = profileManager.activeProfileId.value) {
+        store(profileId).edit { preferences ->
             preferences[pollIntervalKey] = seconds
         }
     }
 
-    suspend fun clearDeviceFlow() {
-        store().edit { preferences ->
+    suspend fun clearDeviceFlow(profileId: Int = profileManager.activeProfileId.value) {
+        store(profileId).edit { preferences ->
             preferences.remove(deviceCodeKey)
             preferences.remove(userCodeKey)
             preferences.remove(verificationUrlKey)
@@ -170,8 +173,8 @@ class TraktAuthDataStore @Inject constructor(
         }
     }
 
-    suspend fun clearAuth() {
-        store().edit { preferences ->
+    suspend fun clearAuth(profileId: Int = profileManager.activeProfileId.value) {
+        store(profileId).edit { preferences ->
             preferences.remove(accessTokenKey)
             preferences.remove(refreshTokenKey)
             preferences.remove(tokenTypeKey)

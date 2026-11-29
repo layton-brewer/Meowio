@@ -105,10 +105,13 @@ class MdbListAuthRepository(
         if (rejectedAccessToken == null && current.tokens.expiresAtEpochMs - nowEpochMs() > 60_000L) {
             return@withLock current
         }
+        // The scope was checked above. It is not checked again once the request is out: the server
+        // rotates the refresh token, so its answer must be kept even if the profile changed.
         val response = oauth(
             "/oauth/token/",
             mapOf("grant_type" to "refresh_token", "refresh_token" to current.tokens.refreshToken),
-            scope
+            scope,
+            checkScopeDuringRequest = false
         )
         if (response.status !in 200..299) {
             if (response.errorCode() in setOf("invalid_grant", "invalid_token")) {
@@ -118,7 +121,10 @@ class MdbListAuthRepository(
             throw MdbListApiException(response.status, response.errorCode())
         }
         val tokens = tokensFrom(response, current.tokens.refreshToken)
-        if (!store.refreshTokens(tokens, current)) scopeChanged()
+        if (!store.refreshTokens(tokens, current)) {
+            store.saveRefreshedTokensFor(scope.profileId, current.tokens.accessToken, tokens)
+            scopeChanged()
+        }
         MdbListAuthorization(scope, tokens)
     }
 
@@ -148,7 +154,12 @@ class MdbListAuthRepository(
         }
     }
 
-    private suspend fun oauth(path: String, fields: Map<String, String>, scope: MdbListAuthScope) =
+    private suspend fun oauth(
+        path: String,
+        fields: Map<String, String>,
+        scope: MdbListAuthScope,
+        checkScopeDuringRequest: Boolean = true
+    ) =
         http.execute(
             MdbListHttpRequest(
                 method = MdbListHttpMethod.POST,
@@ -156,7 +167,7 @@ class MdbListAuthRepository(
                 form = fields + ("client_id" to configuration.clientId),
                 limitKey = "oauth:${scope.profileId}"
             ),
-            checkScope = { store.checkScope(scope) }
+            checkScope = if (checkScopeDuringRequest) ({ store.checkScope(scope) }) else ({})
         )
 
     private fun tokensFrom(response: MdbListHttpResponse, previousRefreshToken: String? = null): MdbListTokens {

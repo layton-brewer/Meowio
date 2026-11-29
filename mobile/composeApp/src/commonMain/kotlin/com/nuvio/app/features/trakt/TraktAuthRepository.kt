@@ -620,6 +620,8 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private suspend fun disconnect(profileId: Int = currentProfileId) {
+        if (currentProfileId != profileId) return
+        val generation = profileGeneration
         devicePollingJob?.cancel()
         publish(isLoading = true, errorMessage = null)
 
@@ -644,8 +646,11 @@ object TraktAuthRepository : TrackingAuthProvider {
             }
         }
 
+        // The profile may have changed during the revoke: sign out the profile asked for on disk,
+        // and only touch what is in memory when it is still the open one.
+        TraktAuthStorage.savePayload(profileId, json.encodeToString(TraktAuthState()))
+        if (currentProfileId != profileId || profileGeneration != generation) return
         authState = TraktAuthState()
-        persist(profileId)
         publish(
             isLoading = false,
             statusMessage = localizedString(Res.string.trakt_disconnected_status),
@@ -689,7 +694,15 @@ object TraktAuthRepository : TrackingAuthProvider {
             log.w { "Trakt token refresh transport failure: ${error.message}" }
         }.getOrNull() ?: return@withLock false
 
-        if (ProfileRepository.activeProfileId != profileId || authState.refreshToken != refreshToken) {
+        if (ProfileRepository.activeProfileId != profileId || currentProfileId != profileId) {
+            // Trakt rotates the refresh token on use, so a new pair must still be saved for the
+            // profile it belongs to, or that profile is signed out at its next refresh.
+            if (traktTokenRefreshResponseAction(response.status) == TraktTokenRefreshResponseAction.ACCEPT) {
+                saveRefreshedTokensFor(profileId, refreshToken, response.body)
+            }
+            return@withLock false
+        }
+        if (authState.refreshToken != refreshToken) {
             return@withLock false
         }
 
@@ -722,6 +735,23 @@ object TraktAuthRepository : TrackingAuthProvider {
         persist(profileId)
         publish()
         true
+    }
+
+    /** Writes a refreshed token pair to a profile that is no longer open, unless it was disconnected meanwhile. */
+    private fun saveRefreshedTokensFor(profileId: Int, sentRefreshToken: String, responseBody: String) {
+        val parsed = runCatching { json.decodeFromString<TraktTokenResponse>(responseBody) }.getOrNull() ?: return
+        val stored = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+        if (stored.isBlank()) return
+        val storedState = runCatching { json.decodeFromString<TraktAuthState>(stored) }.getOrNull() ?: return
+        if (storedState.refreshToken != sentRefreshToken) return
+        val updated = storedState.copy(
+            accessToken = parsed.accessToken,
+            refreshToken = parsed.refreshToken,
+            tokenType = parsed.tokenType,
+            createdAt = parsed.createdAt,
+            expiresIn = parsed.expiresIn,
+        )
+        TraktAuthStorage.savePayload(profileId, json.encodeToString(updated))
     }
 
     private fun invalidateCredentials(profileId: Int) {

@@ -88,7 +88,17 @@ object TraktLibraryRepository {
         }
     }
 
+    /** Moves on at a profile change or sign-out, so a refresh still running can tell it is stale. */
+    private var generation: Long = 0L
+
+    private fun dropRunningRefresh() {
+        generation += 1L
+        refreshJob?.cancel()
+        refreshJob = null
+    }
+
     fun onProfileChanged() {
+        dropRunningRefresh()
         hasLoaded = false
         lastRefreshAtMs = 0L
         lastListTabsRefreshAtMs = 0L
@@ -97,6 +107,7 @@ object TraktLibraryRepository {
     }
 
     fun clearLocalState() {
+        dropRunningRefresh()
         hasLoaded = false
         lastRefreshAtMs = 0L
         lastListTabsRefreshAtMs = 0L
@@ -174,7 +185,9 @@ object TraktLibraryRepository {
                 return
             }
 
+            val startGeneration = generation
             val headers = TraktAuthRepository.authorizedHeaders()
+            if (startGeneration != generation) return
             if (headers == null) {
                 _uiState.value = TraktLibraryUiState()
                 lastRefreshAtMs = 0L
@@ -186,6 +199,7 @@ object TraktLibraryRepository {
 
             val result = runCatching {
                 fetchSnapshot(headers) { partialState ->
+                    if (startGeneration != generation) return@fetchSnapshot
                     _uiState.value = partialState.copy(
                         isLoading = true,
                         hasLoaded = true,
@@ -193,6 +207,8 @@ object TraktLibraryRepository {
                     )
                 }
             }
+            // The profile changed during the fetch: this is the previous profile's library.
+            if (startGeneration != generation) return
             result.exceptionOrNull()?.let { error ->
                 if (error is CancellationException) throw error
                 log.w(error) { "Failed to refresh Trakt library" }
