@@ -36,7 +36,8 @@ class LiveTvRepository @Inject constructor(
     storage: LiveTvDataStore,
     profileManager: ProfileManager,
     // Providers are whatever address the user enters, often with broken certificates.
-    @param:Named("addonPermissive") okHttpClient: OkHttpClient
+    @param:Named("addonPermissive") okHttpClient: OkHttpClient,
+    verifiedClient: OkHttpClient
 ) {
     // The shared client's interceptors replace every request's User-Agent with the app's own,
     // which some guide and playlist hosts refuse. Live TV sets its own agent, so they are dropped.
@@ -45,6 +46,34 @@ class LiveTvRepository @Inject constructor(
         .cache(null)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
+
+    /**
+     * Playlists, guides and Xtream API calls check certificates first. A broken certificate is only
+     * accepted for a LAN host or a request that carries no login, so an Xtream username and password
+     * are never sent over a connection anyone in the middle could have opened.
+     */
+    private val fetchClient = verifiedClient.newBuilder()
+        .apply { interceptors().clear() }
+        .cache(null)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            try {
+                chain.proceed(request)
+            } catch (e: javax.net.ssl.SSLException) {
+                if (!mayAcceptBrokenCertificate(request.url)) throw e
+                client.newCall(request).execute()
+            }
+        }
+        .build()
+
+    private fun mayAcceptBrokenCertificate(url: okhttp3.HttpUrl): Boolean {
+        if (com.nuvio.tv.core.network.LocalNetworkHosts.isLocal(url.host)) return true
+        val carriesLogin = url.queryParameterNames.any {
+            it.equals("username", ignoreCase = true) || it.equals("password", ignoreCase = true)
+        }
+        return !carriesLogin
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -153,7 +182,7 @@ class LiveTvRepository @Inject constructor(
 
     private suspend fun fetchText(url: String): String? = withContext(Dispatchers.IO) {
         runCatching {
-            client.newCall(Request.Builder().url(url).header("User-Agent", LiveTvDefaults.DOWNLOAD_USER_AGENT).build()).execute().use { response ->
+            fetchClient.newCall(Request.Builder().url(url).header("User-Agent", LiveTvDefaults.DOWNLOAD_USER_AGENT).build()).execute().use { response ->
                 if (!response.isSuccessful) return@use null
                 val body = response.body ?: return@use null
                 body.byteStream().use { stream -> readText(stream) }
@@ -164,7 +193,7 @@ class LiveTvRepository @Inject constructor(
     /** Hands a guide over in pieces, so its full size never has to fit in memory. */
     private suspend fun streamText(url: String, onChunk: (String) -> Unit): Boolean = withContext(Dispatchers.IO) {
         runCatching {
-            client.newCall(Request.Builder().url(url).header("User-Agent", LiveTvDefaults.DOWNLOAD_USER_AGENT).build()).execute().use { response ->
+            fetchClient.newCall(Request.Builder().url(url).header("User-Agent", LiveTvDefaults.DOWNLOAD_USER_AGENT).build()).execute().use { response ->
                 if (!response.isSuccessful) return@use false
                 val body = response.body ?: return@use false
                 body.byteStream().use { raw ->

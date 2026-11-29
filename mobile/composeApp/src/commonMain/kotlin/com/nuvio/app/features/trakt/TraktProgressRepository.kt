@@ -91,6 +91,9 @@ object TraktProgressRepository {
 
     private var hasLoaded = false
     private var refreshRequestId: Long = 0L
+
+    /** Moves on only for a profile change or sign-out, so a late episode fetch can tell it is stale. */
+    private var profileGeneration: Long = 0L
     private val refreshJobMutex = Mutex()
     private var inFlightRefresh: Deferred<Unit>? = null
     private var metadataHydrationJob: Job? = null
@@ -155,6 +158,7 @@ object TraktProgressRepository {
     }
 
     fun onProfileChanged() {
+        profileGeneration += 1L
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
@@ -167,6 +171,7 @@ object TraktProgressRepository {
     }
 
     fun clearLocalState() {
+        profileGeneration += 1L
         invalidateInFlightRefreshes()
         hasLoaded = false
         remoteEntriesSnapshot = emptyList()
@@ -221,7 +226,9 @@ object TraktProgressRepository {
         ensureLoaded()
         val normalizedContentId = contentId.trim()
         if (normalizedContentId.isBlank()) return
+        val generation = profileGeneration
         val headers = TraktAuthRepository.authorizedHeaders() ?: return
+        if (generation != profileGeneration) return
         val cacheKey = canonicalLookupKey(normalizedContentId)
         val now = TraktPlatformClock.nowEpochMs()
 
@@ -243,6 +250,8 @@ object TraktProgressRepository {
 
         try {
             val entries = fetchEpisodeProgressEntries(headers = headers, contentId = normalizedContentId)
+            // The profile changed during the fetch: these are the previous profile's episodes.
+            if (generation != profileGeneration) return
             remoteEntriesSnapshot = mergeNewestByVideoId(remoteEntriesSnapshot + entries)
             reconcileOptimisticProgress(remoteEntriesSnapshot)
             publishProgressState(entries = remoteEntriesSnapshot)

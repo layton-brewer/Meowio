@@ -495,7 +495,9 @@ final class SettingsStore: ObservableObject {
         if let v = b.subtitlesOn { subtitlesOn = v }
         if let v = b.skipIntro { skipIntro = v }
         if let v = b.upNextCard { upNextCard = v }
-        if let v = b.debridService, v != debridService { debridService = v; if v == .none { debridKey = "" } }
+        // A key belongs to one service: a restore that switches service must not keep the old key under the new one,
+        // or the next credential sync would push it over the account's real key for that service.
+        if let v = b.debridService, v != debridService { debridService = v; debridKey = "" }
         return true
     }
 }

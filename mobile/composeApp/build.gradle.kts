@@ -478,8 +478,18 @@ kotlin {
                 implementation("androidx.media3:media3-effect:1.8.0")
                 implementation("androidx.annotation:annotation-experimental:1.3.1")
                 implementation(libs.mpv.android.lib)
-                implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("lib-*.aar"))))
+                // The torrent engine ships only in the full build; the Google Play build has no P2P.
+                implementation(
+                    fileTree(
+                        mapOf(
+                            "dir" to "libs",
+                            "include" to listOf("lib-*.aar"),
+                            "exclude" to listOf("lib-nuvio-engine-android-*.aar"),
+                        )
+                    )
+                )
                 if (androidDistribution == "full") {
+                    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("lib-nuvio-engine-android-*.aar"))))
                     implementation(files("libs/quickjs-kt-android-1.0.5-nuvio.aar"))
                     implementation(libs.ksoup)
                     // CloudStream plugin runtime (spike): the same libraries the TV app uses.

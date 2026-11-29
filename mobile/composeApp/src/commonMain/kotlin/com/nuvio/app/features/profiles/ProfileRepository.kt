@@ -19,6 +19,7 @@ import com.nuvio.app.features.home.HomeRepository
 import com.nuvio.app.core.ui.CardDepthStyleRepository
 import com.nuvio.app.core.ui.PosterCardStyleRepository
 import com.nuvio.app.features.library.LibraryRepository
+import com.nuvio.app.features.library.LibraryStorage
 import com.nuvio.app.features.library.LibraryDisplaySettingsRepository
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.notifications.EpisodeReleaseNotificationsRepository
@@ -34,8 +35,10 @@ import com.nuvio.app.features.tracking.TrackingProviderRegistry
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.watched.WatchedRepository
+import com.nuvio.app.features.watched.WatchedStorage
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import com.nuvio.app.features.watchprogress.WatchProgressStorage
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CoroutineScope
@@ -300,6 +303,7 @@ object ProfileRepository {
     }
 
     suspend fun deleteProfile(profileIndex: Int) {
+        val wasActive = activeProfileIndex == profileIndex
         if (AuthRepository.state.value.isAnonymous) {
             val remaining = _state.value.profiles.filter { it.profileIndex != profileIndex }
             ProfilePinCacheStorage.removePayload(profileIndex)
@@ -312,6 +316,7 @@ object ProfileRepository {
                 activeProfileIndex = _state.value.activeProfile!!.profileIndex
             }
             persist()
+            afterProfileDeleted(profileIndex, wasActive)
             return
         }
         try {
@@ -322,10 +327,28 @@ object ProfileRepository {
             SupabaseProvider.client.postgrest.rpc("sync_delete_profile_data", params)
             ServerRepository.removeProfile(profileIndex)
             pullProfiles()
+            afterProfileDeleted(profileIndex, wasActive)
         } catch (e: Throwable) {
             if (AuthRepository.signOutIfSessionInvalid(e, "Profile delete")) return
             log.e(e) { "Failed to delete profile $profileIndex" }
         }
+    }
+
+    /**
+     * A new profile takes the lowest free slot, so a deleted profile's tracker sign-ins and local
+     * progress, library and watched marks must go with it, or the next profile inherits them.
+     * When the open profile was deleted, every repository is switched to the one now active before
+     * anything can write the old profile's state under the new slot.
+     */
+    private fun afterProfileDeleted(profileIndex: Int, wasActive: Boolean) {
+        ensureTrackingProvidersRegistered()
+        TrackingProviderRegistry.removeStoredProfiles(listOf(profileIndex))
+        ProfilePinCacheStorage.removePayload(profileIndex)
+        runCatching { WatchProgressStorage.savePayload(profileIndex, "") }
+        runCatching { LibraryStorage.savePayload(profileIndex, "") }
+        runCatching { WatchedStorage.savePayload(profileIndex, "") }
+        val active = _state.value.activeProfile?.profileIndex ?: return
+        if (wasActive && active != profileIndex) selectProfile(active)
     }
 
     suspend fun verifyPin(profileIndex: Int, pin: String): PinVerifyResult {
@@ -343,6 +366,8 @@ object ProfileRepository {
                 if (verifyResult.unlocked) {
                     pullProfiles()
                     rememberVerifiedPin(profileIndex = profileIndex, pin = pin)
+                } else if (verifyResult.retryAfterSeconds > 0) {
+                    rememberServerPinLockout(profileIndex, verifyResult.retryAfterSeconds)
                 }
             }
         }.getOrElse { e ->
@@ -470,6 +495,16 @@ object ProfileRepository {
         syncPinCache(profiles)
     }
 
+    /** Keeps the server's lockout on this device, so switching to airplane mode does not lift it. */
+    private fun rememberServerPinLockout(profileIndex: Int, retryAfterSeconds: Int) {
+        val raw = ProfilePinCacheStorage.loadPayload(profileIndex).orEmpty().trim()
+        if (raw.isEmpty()) return
+        val cached = runCatching { json.decodeFromString<CachedProfilePinPayload>(raw) }.getOrNull() ?: return
+        val until = pinClockNowMs() + retryAfterSeconds * 1000L
+        if (until <= cached.lockedUntilEpochMs) return
+        ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(cached.copy(lockedUntilEpochMs = until)))
+    }
+
     private fun rememberVerifiedPin(profileIndex: Int, pin: String) {
         val profile = _state.value.profiles.find { it.profileIndex == profileIndex }
         val salt = generateProfilePinSalt()
@@ -514,11 +549,41 @@ object ProfileRepository {
             )
         }
 
+        val now = pinClockNowMs()
+        if (cached.lockedUntilEpochMs > now) {
+            return PinVerifyResult(
+                unlocked = false,
+                retryAfterSeconds = ((cached.lockedUntilEpochMs - now + 999L) / 1000L).toInt(),
+                message = localizedString(Res.string.pin_incorrect),
+            )
+        }
         val digest = hashProfilePin(profileIndex = profileIndex, salt = cached.salt, pin = pin)
         return if (digest == cached.digest) {
+            if (cached.failedAttempts != 0 || cached.lockedUntilEpochMs != 0L) {
+                ProfilePinCacheStorage.savePayload(
+                    profileIndex,
+                    json.encodeToString(cached.copy(failedAttempts = 0, lockedUntilEpochMs = 0L)),
+                )
+            }
             PinVerifyResult(unlocked = true)
         } else {
-            PinVerifyResult(unlocked = false, message = localizedString(Res.string.pin_incorrect))
+            // Going offline must not allow unlimited guesses at a short PIN.
+            val failures = cached.failedAttempts + 1
+            val lockMs = offlinePinLockoutMs(failures)
+            ProfilePinCacheStorage.savePayload(
+                profileIndex,
+                json.encodeToString(
+                    cached.copy(
+                        failedAttempts = failures,
+                        lockedUntilEpochMs = if (lockMs > 0L) now + lockMs else 0L,
+                    )
+                ),
+            )
+            PinVerifyResult(
+                unlocked = false,
+                retryAfterSeconds = (lockMs / 1000L).toInt(),
+                message = localizedString(Res.string.pin_incorrect),
+            )
         }
     }
 

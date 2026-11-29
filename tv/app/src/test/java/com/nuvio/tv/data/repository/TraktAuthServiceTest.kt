@@ -7,6 +7,7 @@ import com.nuvio.tv.data.local.TraktAuthState
 import com.nuvio.tv.data.remote.api.TraktApi
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -22,8 +23,10 @@ class TraktAuthServiceTest {
         val authSessionNoticeDataStore = mockk<AuthSessionNoticeDataStore>()
         var authState = authenticatedState()
 
+        every { traktAuthDataStore.activeProfileId() } returns 1
         coEvery { traktAuthDataStore.getCurrentState() } answers { authState }
-        coEvery { traktAuthDataStore.clearAuth() } answers { authState = TraktAuthState() }
+        coEvery { traktAuthDataStore.getCurrentState(1) } answers { authState }
+        coEvery { traktAuthDataStore.clearAuth(1) } answers { authState = TraktAuthState() }
         coEvery { authSessionNoticeDataStore.markTraktReconnectRequired() } returns Unit
         coEvery { traktApi.refreshToken(any()) } returns Response.error(400, "invalid_grant".toResponseBody())
 
@@ -39,7 +42,7 @@ class TraktAuthServiceTest {
 
         coVerify(exactly = 1) { traktApi.refreshToken(any()) }
         coVerify(exactly = 1) { authSessionNoticeDataStore.markTraktReconnectRequired() }
-        coVerify(exactly = 1) { traktAuthDataStore.clearAuth() }
+        coVerify(exactly = 1) { traktAuthDataStore.clearAuth(1) }
     }
 
     @Test
@@ -49,7 +52,9 @@ class TraktAuthServiceTest {
         val authSessionNoticeDataStore = mockk<AuthSessionNoticeDataStore>()
         val authState = authenticatedState()
 
+        every { traktAuthDataStore.activeProfileId() } returns 1
         coEvery { traktAuthDataStore.getCurrentState() } returns authState
+        coEvery { traktAuthDataStore.getCurrentState(1) } returns authState
         coEvery { traktApi.refreshToken(any()) } returns Response.error(503, "unavailable".toResponseBody())
 
         val service = TraktAuthService(
@@ -64,7 +69,7 @@ class TraktAuthServiceTest {
 
         coVerify(exactly = 2) { traktApi.refreshToken(any()) }
         coVerify(exactly = 0) { authSessionNoticeDataStore.markTraktReconnectRequired() }
-        coVerify(exactly = 0) { traktAuthDataStore.clearAuth() }
+        coVerify(exactly = 0) { traktAuthDataStore.clearAuth(any()) }
     }
 
     private fun authenticatedState(): TraktAuthState {

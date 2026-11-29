@@ -55,7 +55,8 @@ sealed class Screen(val route: String) {
         ): String {
             val encodedVideoId = encode(videoId)
             val encodedContentTypePath = encode(contentType)
-            val encodedTitle = encode(title)
+            // The title is a path segment: an empty one matches no route and navigate() throws.
+            val encodedTitle = encode(title.ifBlank { contentName?.takeIf(String::isNotBlank) ?: " " })
             val encodedPoster = poster?.let { encode(it) } ?: ""
             val encodedBackdrop = backdrop?.let { encode(it) } ?: ""
             val encodedLogo = logo?.let { encode(it) } ?: ""
@@ -111,7 +112,8 @@ sealed class Screen(val route: String) {
             fromLinkCache: Boolean = false
         ): String {
             val encodedUrl = encode(streamUrl)
-            val encodedTitle = encode(title)
+            // The title is a path segment: an empty one matches no route and navigate() throws.
+            val encodedTitle = encode(title.ifBlank { contentName?.takeIf(String::isNotBlank) ?: " " })
             val encodedStreamName = streamName?.let { encode(it) } ?: ""
             val encodedYear = year?.let { encode(it) } ?: ""
             val encodedHeaders = headers?.let {

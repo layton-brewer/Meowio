@@ -47,6 +47,22 @@ internal fun PlayerRuntimeController.releasePlayer(
         }
     }
 
+    // Keep the audio track too: a rebuilt player starts with default track selection, so an
+    // explicit audio choice was lost on every full rebuild.
+    _uiState.value.audioTracks.getOrNull(_uiState.value.selectedAudioTrackIndex)?.let { audio ->
+        val existing = persistedTrackPreference ?: PlayerRuntimeController.TrackPreference()
+        if (existing.audio == null) {
+            persistedTrackPreference = existing.copy(
+                audio = PlayerRuntimeController.RememberedTrackSelection(
+                    language = audio.language,
+                    name = audio.name,
+                    trackId = audio.trackId,
+                    indexHint = _uiState.value.selectedAudioTrackIndex
+                )
+            )
+        }
+    }
+
     isReleasingPlayer = true
     // Always cleared, even if a step below throws; otherwise the controller stays "releasing" for good.
     try {

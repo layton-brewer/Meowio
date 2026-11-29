@@ -295,6 +295,10 @@ private class IosDownloadDelegate(
         didReceiveData: NSData,
     ) {
         if (fileError != null) return
+        // An error response (416, 403, 404...) has no file to write to: drop its body so the
+        // caller sees the real status code and the 416 restart can run.
+        val status = result?.statusCode
+        if (status != null && status !in 200..299) return
 
         val file = outputFile ?: run {
             fileError = IllegalStateException(runBlocking { getString(Res.string.downloads_error_partial_file_not_open) })

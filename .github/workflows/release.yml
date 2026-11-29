@@ -298,10 +298,17 @@ jobs:
           cat > notes.md <<'NOTES'
           ## What's new in @@VERSION@@
 
-          - Your sign-ins and keys are now stored encrypted on every app: the Meowio account, Trakt, debrid, MDBList and TMDB keys use the Android Keystore on Android phones and TVs, and the Apple Keychain on iPhone, iPad and Apple TV. Updating keeps you signed in.
-          - Android TV: the phone setup pages (add-ons, plugin repositories, stream badges, custom posters, debrid formatting, subtitle fonts) now need the PIN shown on the TV. Scanning the QR code fills it in for you; typing the address asks for it. Other devices on your network can no longer change your TV's setup.
-          - Android TV: debug settings and the supporter preview are hidden in the shipped app.
-          - A Google Play version of the Android TV and phone apps can now be built. It leaves out peer-to-peer streaming, plugins and the in-app updater. The downloads on this page are unchanged and keep every feature.
+          - Settings now match across Android TV, phones, Apple TV and desktop: autoplay and failover, languages, Skip Intro, debrid filters, stream badges, TMDB and MDBList options, theme and more follow the newest change made on any device. Screen and hardware settings stay per device.
+          - The next episode starts by itself at the end again on phones, iPhone, iPad and Mac.
+          - When Real-Debrid refuses a cloud file (for example after a copyright claim), another copy of the same episode or movie in your cloud library plays instead, and the message says why. Nothing in your account is changed.
+          - Privacy: crash reports no longer contain add-on addresses, which can hold debrid keys. Signing out now removes debrid, TMDB, IntroDB and Live TV keys from the device, and deleting a profile removes its Trakt, Simkl and MDBList sign-ins and watch data.
+          - Add-on links (stremio:// and nuvio://) now fill in the add-on on the Add-ons page for you to install, instead of installing it straight away.
+          - Live TV VPN settings, playlists and logins are stored encrypted on phones and iPhone. On Android TV, Live TV logins are only sent over checked connections.
+          - Switching profiles no longer signs Trakt or MDBList out or mixes one profile's Trakt progress and library into another. Pausing near the end no longer marks an item watched on Trakt.
+          - Player: picking a source before playback resumes keeps your place; on Android TV the chosen audio track survives a player restart, Sync by line works with MPV, and a subtitle delay no longer carries into the next episode.
+          - Android TV setup pages fail safely on a wrong or cancelled PIN, and wrong PINs offline on phones lock the profile for a while.
+          - Fixes for Android TV crashes on devices without a browser and when a title has no name.
+          - The Download dialog shows every season and file size on desktop, Mac, phone and iPad: the choices wrap onto more lines instead of scrolling sideways.
 
           ## Download
 

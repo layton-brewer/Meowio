@@ -56,7 +56,9 @@ data class StreamItem(
     val externalOpenUrl: String?
         get() = externalUrl
             ?.trim()
-            ?.takeIf { it.isNotEmpty() && !it.isMagnetLink() && !it.isTorrentSchemeUrl() }
+            ?.takeIf {
+                it.isNotEmpty() && !it.isMagnetLink() && !it.isTorrentSchemeUrl() && !it.hasBlockedExternalScheme()
+            }
 
     val shouldOpenExternally: Boolean
         get() = url.isNullOrBlank() &&
@@ -337,4 +339,18 @@ data class StreamsUiState(
 
     val hasAnyStreams: Boolean
         get() = groups.any { it.streams.isNotEmpty() }
+}
+
+/**
+ * Schemes an add-on's externalUrl may never open: local files and programs, network shares that
+ * mount a volume, and script URLs.
+ */
+private val blockedExternalSchemes = setOf(
+    "file", "smb", "afp", "nfs", "cifs", "ftp", "sftp", "ssh", "telnet",
+    "javascript", "vbscript", "data", "content", "x-apple-systempreferences",
+)
+
+private fun String.hasBlockedExternalScheme(): Boolean {
+    val scheme = substringBefore(':', missingDelimiterValue = "").trim().lowercase()
+    return scheme.isEmpty() || scheme in blockedExternalSchemes
 }

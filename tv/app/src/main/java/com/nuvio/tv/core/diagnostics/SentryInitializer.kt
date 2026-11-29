@@ -70,9 +70,13 @@ object SentryInitializer {
             options.setEnableNetworkEventBreadcrumbs(false)
             options.setReportHistoricalAnrs(false)
             options.setAttachAnrThreadDump(false)
+            options.beforeBreadcrumb = SentryOptions.BeforeBreadcrumbCallback { breadcrumb, _ ->
+                SentryUrlScrubber.scrub(breadcrumb)
+            }
             options.beforeSend = SentryOptions.BeforeSendCallback { event, _ ->
                 event.request = null
                 event.user = null
+                SentryUrlScrubber.scrub(event)
                 if (shouldDrop(event)) null else event
             }
         }

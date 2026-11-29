@@ -81,6 +81,17 @@ private val addonHttpClient = HttpClient(Darwin) {
     expectSuccess = false
 }
 
+// For callers that read a redirect's Location header themselves (the updater's releases/latest).
+private val noRedirectHttpClient = HttpClient(Darwin) {
+    install(HttpTimeout) {
+        requestTimeoutMillis = 60_000
+        connectTimeoutMillis = 60_000
+        socketTimeoutMillis = 60_000
+    }
+    followRedirects = false
+    expectSuccess = false
+}
+
 actual suspend fun httpGetText(url: String): String =
     addonHttpClient
         .get(url) {
@@ -171,14 +182,16 @@ actual suspend fun httpRequestRaw(
     maxResponseBodyBytes: Int,
     bodyBytes: ByteArray?,
 ): RawHttpResponse =
-    addonHttpClient
+    (if (followRedirects) addonHttpClient else noRedirectHttpClient)
         .request {
             url(url)
             this.method = HttpMethod.parse(method.uppercase())
             headers.forEach { (key, value) ->
                 header(key, value)
             }
-            if (this.method == HttpMethod.Post || this.method == HttpMethod.Put || this.method == HttpMethod.Patch) {
+            if (this.method == HttpMethod.Post || this.method == HttpMethod.Put ||
+                this.method == HttpMethod.Patch || (this.method == HttpMethod.Delete && (bodyBytes != null || body.isNotEmpty()))
+            ) {
                 setBody(bodyBytes ?: body)
             }
         }

@@ -202,7 +202,8 @@ class TraktAuthService @Inject constructor(
             return TraktTokenPollResult.Failed(context.getString(R.string.trakt_error_missing_credentials))
         }
 
-        val state = getCurrentAuthState()
+        val profileId = traktAuthDataStore.activeProfileId()
+        val state = traktAuthDataStore.getCurrentState(profileId)
         val deviceCode = state.deviceCode
         if (deviceCode.isNullOrBlank()) {
             return TraktTokenPollResult.Failed(context.getString(R.string.trakt_error_no_active_device_code))
@@ -222,10 +223,14 @@ class TraktAuthService @Inject constructor(
 
         val tokenBody = response.body()
         if (response.isSuccessful && tokenBody != null) {
-            traktAuthDataStore.saveToken(tokenBody)
+            traktAuthDataStore.saveToken(tokenBody, profileId)
+            traktAuthDataStore.clearDeviceFlow(profileId)
+            if (traktAuthDataStore.activeProfileId() != profileId) {
+                // Approved for a profile that is no longer open: its tokens are saved there.
+                return TraktTokenPollResult.Approved(null)
+            }
             authSessionNoticeDataStore.markTraktAuthenticated()
             resetCircuit()
-            traktAuthDataStore.clearDeviceFlow()
             val user = fetchUserSettings()
             return TraktTokenPollResult.Approved(user)
         }
@@ -233,24 +238,24 @@ class TraktAuthService @Inject constructor(
         return when (response.code()) {
             400 -> TraktTokenPollResult.Pending
             409 -> {
-                traktAuthDataStore.clearDeviceFlow()
+                traktAuthDataStore.clearDeviceFlow(profileId)
                 TraktTokenPollResult.AlreadyUsed
             }
             404 -> {
-                traktAuthDataStore.clearDeviceFlow()
+                traktAuthDataStore.clearDeviceFlow(profileId)
                 TraktTokenPollResult.Failed(context.getString(R.string.trakt_error_invalid_device_code))
             }
             410 -> {
-                traktAuthDataStore.clearDeviceFlow()
+                traktAuthDataStore.clearDeviceFlow(profileId)
                 TraktTokenPollResult.Expired
             }
             418 -> {
-                traktAuthDataStore.clearDeviceFlow()
+                traktAuthDataStore.clearDeviceFlow(profileId)
                 TraktTokenPollResult.Denied
             }
             429 -> {
                 val nextInterval = ((state.pollInterval ?: 5) + 5).coerceAtMost(60)
-                traktAuthDataStore.updatePollInterval(nextInterval)
+                traktAuthDataStore.updatePollInterval(nextInterval, profileId)
                 TraktTokenPollResult.SlowDown(nextInterval)
             }
             else -> TraktTokenPollResult.Failed(
@@ -259,12 +264,19 @@ class TraktAuthService @Inject constructor(
         }
     }
 
-    suspend fun refreshTokenIfNeeded(force: Boolean = false): Boolean {
+    suspend fun refreshTokenIfNeeded(force: Boolean = false, rejectedAccessToken: String? = null): Boolean {
         if (!hasRequiredCredentials()) return false
 
         return tokenRefreshMutex.withLock {
-            val state = getCurrentAuthState()
+            // Rotated tokens must be saved to the profile they were issued for, even if the user
+            // switched profile while the request ran.
+            val profileId = traktAuthDataStore.activeProfileId()
+            val state = traktAuthDataStore.getCurrentState(profileId)
             val refreshToken = state.refreshToken ?: return@withLock false
+            if (rejectedAccessToken != null && state.accessToken != null && state.accessToken != rejectedAccessToken) {
+                trace("refreshTokenIfNeeded: another call already refreshed the token")
+                return@withLock true
+            }
             if (!force && !isTokenExpiredOrExpiring(state)) {
                 trace("refreshTokenIfNeeded: token still valid, skip refresh")
                 return@withLock true
@@ -290,14 +302,15 @@ class TraktAuthService @Inject constructor(
                 val code = response.code()
                 if (code == 400 || code == 401 || code == 403) {
                     Log.w("TraktAuthService", "Token refresh rejected with HTTP $code; clearing credentials")
-                    invalidateCredentials(code)
+                    invalidateCredentials(code, profileId)
                 } else {
                     Log.w("TraktAuthService", "Token refresh failed with HTTP $code; keeping credentials")
                 }
                 return@withLock false
             }
 
-            traktAuthDataStore.saveToken(tokenBody)
+            traktAuthDataStore.saveToken(tokenBody, profileId)
+            if (traktAuthDataStore.activeProfileId() != profileId) return@withLock false
             authSessionNoticeDataStore.markTraktAuthenticated()
             resetCircuit()
             trace("refreshTokenIfNeeded: success")
@@ -390,7 +403,7 @@ class TraktAuthService @Inject constructor(
             }
 
             if (code == 401 && !retriedAuth) {
-                val refreshed = refreshTokenIfNeeded(force = true)
+                val refreshed = refreshTokenIfNeeded(force = true, rejectedAccessToken = token)
                 if (refreshed) {
                     trace("authorized request: 401 for ${responseTarget(response)}, retrying after token refresh")
                     token = getCurrentAuthState().accessToken ?: return response
@@ -535,9 +548,10 @@ class TraktAuthService @Inject constructor(
         }
     }
 
-    private suspend fun invalidateCredentials(statusCode: Int) {
+    private suspend fun invalidateCredentials(statusCode: Int, profileId: Int) {
+        traktAuthDataStore.clearAuth(profileId)
+        if (traktAuthDataStore.activeProfileId() != profileId) return
         authSessionNoticeDataStore.markTraktReconnectRequired()
-        traktAuthDataStore.clearAuth()
         tripCircuit("Token refresh returned $statusCode")
     }
 }

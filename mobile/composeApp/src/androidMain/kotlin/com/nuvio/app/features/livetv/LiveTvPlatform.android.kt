@@ -17,16 +17,19 @@ internal actual object LiveTvPlatformStorage {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
 
-    // The VPN settings hold WireGuard private keys, so they are saved encrypted on this device.
+    // VPN profiles (WireGuard private keys), playlists with Xtream logins and the AI key are saved
+    // encrypted on this device. Values saved before that are read as they are and sealed on next save.
+    private val secretKeys = setOf("vpn", "sources", "ai_api_key")
+
     actual fun load(key: String): String? {
         val stored = preferences?.getString(ProfileScopedKey.of("live_tv_$key"), null)
-        return if (key == "vpn") com.meowio.livetv.LiveTvSecretBox.open(stored) else stored
+        return if (key in secretKeys) com.meowio.livetv.LiveTvSecretBox.open(stored) else stored
     }
 
     actual fun save(key: String, value: String?) {
         val editor = preferences?.edit() ?: return
         val scopedKey = ProfileScopedKey.of("live_tv_$key")
-        val stored = if (key == "vpn") com.meowio.livetv.LiveTvSecretBox.seal(value) else value
+        val stored = if (key in secretKeys) com.meowio.livetv.LiveTvSecretBox.seal(value) else value
         if (stored == null) editor.remove(scopedKey) else editor.putString(scopedKey, stored)
         editor.apply()
     }

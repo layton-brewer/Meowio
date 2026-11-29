@@ -89,6 +89,7 @@ internal fun AddonsSettingsPageContent(
 
     val uiState by AddonRepository.uiState.collectAsStateWithLifecycle()
     val pendingTrackingConsent by AddonRepository.pendingTrackingConsent.collectAsStateWithLifecycle()
+    val pendingLinkInstallUrl by AddonRepository.pendingLinkInstallUrl.collectAsStateWithLifecycle()
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     var addonUrl by rememberSaveable { mutableStateOf("") }
@@ -99,6 +100,15 @@ internal fun AddonsSettingsPageContent(
     val usePersonalMediaCopy = AppFeaturePolicy.personalMediaAddonCopyEnabled
 
     val overview = remember(uiState.addons) { uiState.addons.toOverview() }
+
+    // An add-on link fills in the address; nothing is installed until the user taps Install.
+    LaunchedEffect(pendingLinkInstallUrl) {
+        if (pendingLinkInstallUrl == null) return@LaunchedEffect
+        AddonRepository.takeLinkInstallUrl()?.let { url ->
+            addonUrl = url
+            formMessage = null
+        }
+    }
 
     Column(
         modifier = modifier,

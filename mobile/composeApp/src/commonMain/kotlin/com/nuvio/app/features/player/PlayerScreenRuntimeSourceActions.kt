@@ -227,7 +227,9 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(
         pendingP2pSwitch = PendingPlayerP2pSwitch(stream = stream, episode = null, isAutoPlay = false)
         return
     }
-    val keepResume = keepPendingResume && !initialSeekApplied
+    // Until the resume seek has run, the player position is not real yet: keep the resume point,
+    // whoever started the switch.
+    val keepResume = !initialSeekApplied
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     flushWatchProgress()
     stopActiveP2pStream()
@@ -348,7 +350,9 @@ internal fun PlayerScreenRuntime.switchToSource(
         activeSourceIdentityKey = sourceIdentityKey ?: activeSourceIdentityKey
         return
     }
-    val keepResume = keepPendingResume && !initialSeekApplied
+    // Until the resume seek has run, the player position is not real yet: keep the resume point,
+    // whoever started the switch.
+    val keepResume = !initialSeekApplied
     val currentPositionMs = playbackSnapshot.positionMs.coerceAtLeast(0L)
     flushWatchProgress()
     stopActiveP2pStream()

@@ -76,7 +76,10 @@ object SubtitleFileCache {
         withContext(Dispatchers.IO) {
             val dir = cacheDir ?: return@withContext null
             val extension = guessExtension(input.url)
-            val filename = sanitizeFilename("${input.lang}_${input.name}.$extension")
+            // Same-language subtitles from one add-on share a display name, so the URL hash keeps
+            // each file apart; the extension is added after trimming so it is never cut off.
+            val urlHash = input.url.hashCode().toUInt().toString(16)
+            val filename = urlHash + "_" + sanitizeFilename("${input.lang}_${input.name}").take(80) + ".$extension"
             val file = File(dir, filename)
 
             try {

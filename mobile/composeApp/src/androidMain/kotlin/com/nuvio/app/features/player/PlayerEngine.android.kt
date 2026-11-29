@@ -938,7 +938,9 @@ private fun ExoPlayerSurface(
                     val isInPictureInPicture =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
                     val isFinishing = activity?.isFinishing == true
-                    val hasActiveNowPlayingSession = nowPlayingController.isActive
+                    // The Play build has no media foreground service, so it must not keep playing in the background.
+                    val hasActiveNowPlayingSession = com.nuvio.app.core.build.AppFeaturePolicy.mediaPlaybackForegroundServiceEnabled &&
+                        nowPlayingController.isActive
                     if ((!isInPictureInPicture && !hasActiveNowPlayingSession) || isFinishing) {
                         exoPlayer.pause()
                     }
@@ -1428,7 +1430,8 @@ private fun LibmpvPlayerSurface(
                     val isInPictureInPicture =
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true
                     val isFinishing = activity?.isFinishing == true
-                    val hasActiveNowPlayingSession = nowPlayingController?.isActive == true
+                    val hasActiveNowPlayingSession = com.nuvio.app.core.build.AppFeaturePolicy.mediaPlaybackForegroundServiceEnabled &&
+                        nowPlayingController?.isActive == true
                     if ((!isInPictureInPicture && !hasActiveNowPlayingSession) || isFinishing) {
                         view.setPaused(true)
                     }

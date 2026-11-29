@@ -96,6 +96,8 @@ internal fun PlayerRuntimeController.applySubtitleAutoSyncCue(cueStartTimeMs: Lo
     _exoPlayer?.getAssHandlerCompat()?.let {
         it.subtitleDelayUs = newDelayMs.toLong() * 1000L + streamSubtitleDelayUs.get()
     }
+    // MPV keeps its own subtitle delay; without this, Sync by line did nothing there.
+    mpvView?.setSubtitleDelayMs(mpvSubtitleDelayMs(newDelayMs))
     _uiState.update {
         it.copy(
             subtitleDelayMs = newDelayMs,

@@ -31,7 +31,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlin.random.Random
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -488,6 +487,12 @@ object TraktAuthRepository : TrackingAuthProvider {
         callbackUrl: String,
         profileId: Int = currentProfileId,
     ) {
+        // Any web page or app can open a nuvio:// link. A callback is only taken while this app
+        // started a Trakt sign-in, so nobody can link their own Trakt account to this profile.
+        if (authState.pendingAuthorizationState.isNullOrBlank()) {
+            log.w { "Ignoring Trakt callback: no sign-in in progress" }
+            return
+        }
         publish(isLoading = true, errorMessage = null)
 
         val parsedUrl = runCatching { Url(callbackUrl) }
@@ -532,7 +537,9 @@ object TraktAuthRepository : TrackingAuthProvider {
 
         val expectedState = authState.pendingAuthorizationState
         val callbackState = parsedUrl.parameters["state"].orEmpty().trim()
-        if (!expectedState.isNullOrBlank() && callbackState != expectedState) {
+        if (expectedState.isNullOrBlank() || callbackState.isBlank() ||
+            !com.nuvio.app.features.simkl.constantTimeEquals(callbackState, expectedState)
+        ) {
             clearPendingAuthorization()
             persist(profileId)
             publish(
@@ -613,6 +620,8 @@ object TraktAuthRepository : TrackingAuthProvider {
     }
 
     private suspend fun disconnect(profileId: Int = currentProfileId) {
+        if (currentProfileId != profileId) return
+        val generation = profileGeneration
         devicePollingJob?.cancel()
         publish(isLoading = true, errorMessage = null)
 
@@ -637,8 +646,11 @@ object TraktAuthRepository : TrackingAuthProvider {
             }
         }
 
+        // The profile may have changed during the revoke: sign out the profile asked for on disk,
+        // and only touch what is in memory when it is still the open one.
+        TraktAuthStorage.savePayload(profileId, json.encodeToString(TraktAuthState()))
+        if (currentProfileId != profileId || profileGeneration != generation) return
         authState = TraktAuthState()
-        persist(profileId)
         publish(
             isLoading = false,
             statusMessage = localizedString(Res.string.trakt_disconnected_status),
@@ -682,7 +694,15 @@ object TraktAuthRepository : TrackingAuthProvider {
             log.w { "Trakt token refresh transport failure: ${error.message}" }
         }.getOrNull() ?: return@withLock false
 
-        if (ProfileRepository.activeProfileId != profileId || authState.refreshToken != refreshToken) {
+        if (ProfileRepository.activeProfileId != profileId || currentProfileId != profileId) {
+            // Trakt rotates the refresh token on use, so a new pair must still be saved for the
+            // profile it belongs to, or that profile is signed out at its next refresh.
+            if (traktTokenRefreshResponseAction(response.status) == TraktTokenRefreshResponseAction.ACCEPT) {
+                saveRefreshedTokensFor(profileId, refreshToken, response.body)
+            }
+            return@withLock false
+        }
+        if (authState.refreshToken != refreshToken) {
             return@withLock false
         }
 
@@ -715,6 +735,23 @@ object TraktAuthRepository : TrackingAuthProvider {
         persist(profileId)
         publish()
         true
+    }
+
+    /** Writes a refreshed token pair to a profile that is no longer open, unless it was disconnected meanwhile. */
+    private fun saveRefreshedTokensFor(profileId: Int, sentRefreshToken: String, responseBody: String) {
+        val parsed = runCatching { json.decodeFromString<TraktTokenResponse>(responseBody) }.getOrNull() ?: return
+        val stored = TraktAuthStorage.loadPayload(profileId).orEmpty().trim()
+        if (stored.isBlank()) return
+        val storedState = runCatching { json.decodeFromString<TraktAuthState>(stored) }.getOrNull() ?: return
+        if (storedState.refreshToken != sentRefreshToken) return
+        val updated = storedState.copy(
+            accessToken = parsed.accessToken,
+            refreshToken = parsed.refreshToken,
+            tokenType = parsed.tokenType,
+            createdAt = parsed.createdAt,
+            expiresIn = parsed.expiresIn,
+        )
+        TraktAuthStorage.savePayload(profileId, json.encodeToString(updated))
     }
 
     private fun invalidateCredentials(profileId: Int) {
@@ -807,11 +844,9 @@ object TraktAuthRepository : TrackingAuthProvider {
         return "$AUTHORIZE_URL?response_type=$responseType&client_id=$encodedClientId&redirect_uri=$encodedRedirectUri&state=$encodedState"
     }
 
-    private fun generateOauthState(): String {
-        val nowPart = TraktPlatformClock.nowEpochMs().toString(16)
-        val randomPart = Random.nextLong().toULong().toString(16)
-        return "$nowPart$randomPart"
-    }
+    private fun generateOauthState(): String =
+        com.nuvio.app.features.simkl.SimklPkceCrypto.secureRandomBytes(32)
+            .joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
 
     private fun isTokenExpiredOrExpiring(state: TraktAuthState): Boolean {
         val createdAt = state.createdAt ?: return true

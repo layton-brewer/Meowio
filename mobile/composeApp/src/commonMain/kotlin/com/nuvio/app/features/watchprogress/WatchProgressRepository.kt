@@ -269,8 +269,11 @@ object WatchProgressRepository {
     private val metadataEnrichmentAttempts = mutableMapOf<String, Int>()
     private val persistLock = SynchronizedObject()
     private var persistSequence = 0L
-    private var persistedSequence = 0L
+    // Written sequence per profile: one profile's newer write must not drop another profile's.
+    private val persistedSequenceByProfile = mutableMapOf<Int, Long>()
     private val pendingPersists = mutableMapOf<Int, PendingWatchProgressPayload>()
+    // Moves on at sign-out, so a write started for the previous account never lands after the wipe.
+    private var persistAccountGeneration = 0L
     private val providerMetadataOverlay = ProviderProgressMetadataOverlay()
     private val nuvioPullMutex = Mutex()
     private var lastSuccessfulPushEpochMs = 0L
@@ -331,6 +334,11 @@ object WatchProgressRepository {
     }
 
     fun clearLocalState() {
+        synchronized(persistLock) {
+            persistAccountGeneration += 1L
+            pendingPersists.clear()
+            persistedSequenceByProfile.clear()
+        }
         val previousAccountJob = synchronized(accountScopeLock) {
             accountScopeJob.also {
                 accountScopeJob = SupervisorJob()
@@ -1515,8 +1523,10 @@ object WatchProgressRepository {
             deltaInitialized = deltaInitialized,
             dirtyProgressKeys = dirtyProgressKeysSnapshot(),
         )
+        var accountGeneration = 0L
         val pending = synchronized(persistLock) {
             persistSequence += 1
+            accountGeneration = persistAccountGeneration
             snapshot.copy(sequence = persistSequence).also { pendingPersists[profileId] = it }
         }
         // The JSON encode and the SharedPreferences write run off the caller's dispatcher:
@@ -1530,9 +1540,11 @@ object WatchProgressRepository {
                 dirtyProgressKeys = pending.dirtyProgressKeys,
             )
             synchronized(persistLock) {
-                if (pending.sequence <= persistedSequence) return@synchronized
-                persistedSequence = pending.sequence
-                WatchProgressStorage.savePayload(profileId, payload)
+                if (accountGeneration != persistAccountGeneration) return@synchronized
+                if (pending.sequence > (persistedSequenceByProfile[profileId] ?: 0L)) {
+                    persistedSequenceByProfile[profileId] = pending.sequence
+                    WatchProgressStorage.savePayload(profileId, payload)
+                }
                 if (pendingPersists[profileId]?.sequence == pending.sequence) {
                     pendingPersists.remove(profileId)
                 }

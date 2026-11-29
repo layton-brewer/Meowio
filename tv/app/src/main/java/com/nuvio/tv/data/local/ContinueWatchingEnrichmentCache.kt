@@ -14,6 +14,7 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@androidx.annotation.Keep
 data class CachedNextUpItem(
     val contentId: String,
     val contentType: String,
@@ -44,6 +45,7 @@ data class CachedNextUpItem(
     val ratingVisible: Boolean = true
 )
 
+@androidx.annotation.Keep
 data class CachedInProgressItem(
     val contentId: String,
     val contentType: String,
@@ -99,7 +101,8 @@ class ContinueWatchingEnrichmentCache @Inject constructor(
         val profileId = profileManager.activeProfileId.value
         val dir = File(context.filesDir, "cw_enrichment")
         dir.mkdirs()
-        return File(dir, "nextup_${profileId}.json")
+        // v2: files from builds where R8 renamed the fields are ignored.
+        return File(dir, "nextup_v2_${profileId}.json")
     }
 
     suspend fun getNextUpSnapshot(): List<CachedNextUpItem> = withContext(Dispatchers.IO) {
@@ -145,7 +148,7 @@ class ContinueWatchingEnrichmentCache @Inject constructor(
         val profileId = profileManager.activeProfileId.value
         val dir = File(context.filesDir, "cw_enrichment")
         dir.mkdirs()
-        return File(dir, "inprogress_${profileId}.json")
+        return File(dir, "inprogress_v2_${profileId}.json")
     }
 
     suspend fun getInProgressSnapshot(): List<CachedInProgressItem> = withContext(Dispatchers.IO) {
@@ -191,7 +194,7 @@ class ContinueWatchingEnrichmentCache @Inject constructor(
         val profileId = profileManager.activeProfileId.value
         val dir = File(context.filesDir, "cw_enrichment")
         dir.mkdirs()
-        return File(dir, "nonextup_${profileId}.json")
+        return File(dir, "nonextup_v2_${profileId}.json")
     }
 
     /** Next-up seed keys confirmed to have no next episode, with the time to look them up again. */

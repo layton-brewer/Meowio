@@ -100,6 +100,8 @@ class TraktScrobbleService @Inject constructor(
                 traktAuthService.executeAuthorizedWriteRequest { authHeader ->
                     when (action) {
                         "start" -> traktApi.scrobbleStart(authHeader, requestBody)
+                        // A pause at 80% or later sent as stop would mark the item watched.
+                        "pause" -> traktApi.scrobblePause(authHeader, requestBody)
                         else -> traktApi.scrobbleStop(authHeader, requestBody)
                     }
                 }

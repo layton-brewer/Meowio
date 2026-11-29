@@ -171,6 +171,17 @@ object AddonRepository {
     private val _pendingTrackingConsent = MutableStateFlow<AddonManifest?>(null)
     val pendingTrackingConsent: StateFlow<AddonManifest?> = _pendingTrackingConsent.asStateFlow()
 
+    private val _pendingLinkInstallUrl = MutableStateFlow<String?>(null)
+
+    /** An add-on address from a stremio:// or nuvio:// link, waiting for the user to install it. */
+    val pendingLinkInstallUrl: StateFlow<String?> = _pendingLinkInstallUrl.asStateFlow()
+
+    fun offerLinkInstall(manifestUrl: String) {
+        _pendingLinkInstallUrl.value = manifestUrl
+    }
+
+    fun takeLinkInstallUrl(): String? = _pendingLinkInstallUrl.value.also { _pendingLinkInstallUrl.value = null }
+
     fun requestTrackingConsent(manifest: AddonManifest) {
         _pendingTrackingConsent.value = manifest
     }

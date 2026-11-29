@@ -198,16 +198,19 @@ private enum class DesktopUpdaterOs {
                 fileExtensions = listOf(".msi", ".exe"),
                 preferredNameFragments = archFragments + listOf("windows", "win"),
                 fallbackNameFragments = listOf("universal", "all"),
+                architectureFragments = archFragments,
             )
             MACOS -> AppUpdateAssetSelector(
                 fileExtensions = listOf(".dmg", ".pkg"),
                 preferredNameFragments = archFragments + listOf("macos", "mac", "darwin"),
                 fallbackNameFragments = listOf("universal", "all"),
+                architectureFragments = archFragments,
             )
             LINUX -> AppUpdateAssetSelector(
                 fileExtensions = linuxUpdateFileExtensions(linuxInstallMethod),
                 preferredNameFragments = archFragments + listOf("linux"),
                 fallbackNameFragments = listOf("universal", "all"),
+                architectureFragments = archFragments,
             )
             UNKNOWN -> AppUpdateAssetSelector(fileExtensions = emptyList())
         }

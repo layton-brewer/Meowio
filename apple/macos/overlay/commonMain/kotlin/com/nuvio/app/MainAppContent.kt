@@ -962,7 +962,11 @@ internal fun MainAppContent(
         }
 
         fun openExternalStreamUrl(url: String): Boolean {
-            val opened = runCatching {
+            // On the Mac an add-on URL could open local programs or mount shares, so only web
+            // and app links are opened.
+            val scheme = url.trim().substringBefore(':', missingDelimiterValue = "").lowercase()
+            val allowed = scheme in setOf("http", "https", "stremio", "nuvio", "meowio")
+            val opened = allowed && runCatching {
                 uriHandler.openUri(url)
             }.isSuccess
             if (!opened) {
