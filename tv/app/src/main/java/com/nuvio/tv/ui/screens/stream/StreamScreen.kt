@@ -113,6 +113,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.stringResource
+import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.R
 import android.util.Log
 import dev.chrisbanes.haze.HazeInputScale
@@ -550,7 +551,16 @@ fun StreamScreen(
             )
         }
 
-        if (showP2pConsentDialog && pendingTorrentPlaybackInfo != null) {
+        if (!BuildConfig.FEATURE_P2P_ENABLED && showP2pConsentDialog) {
+            // This build has no peer-to-peer streaming; say so instead of offering to turn it on.
+            val unavailable = stringResource(R.string.p2p_unavailable_in_build)
+            LaunchedEffect(pendingTorrentPlaybackInfo) {
+                Toast.makeText(context, unavailable, Toast.LENGTH_SHORT).show()
+                showP2pConsentDialog = false
+                pendingTorrentPlaybackInfo = null
+                viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
+            }
+        } else if (showP2pConsentDialog && pendingTorrentPlaybackInfo != null) {
             P2pConsentDialog(
                 onEnableP2p = {
                     viewModel.enableP2p()

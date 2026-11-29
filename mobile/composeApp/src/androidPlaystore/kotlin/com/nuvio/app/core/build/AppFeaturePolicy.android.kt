@@ -7,7 +7,8 @@ actual object AppFeaturePolicy {
     actual val donationProgressEnabled: Boolean = true
     actual val accountDeletionEnabled: Boolean = true
     actual val personalMediaAddonCopyEnabled: Boolean = false
-    actual val p2pEnabled: Boolean = true
+    // Peer-to-peer (torrent) streaming is left out of the Google Play build.
+    actual val p2pEnabled: Boolean = false
     actual val trailerPlaybackMode: TrailerPlaybackMode = TrailerPlaybackMode.EXTERNAL
     actual val heroTrailerPlaybackSupported: Boolean = false
     actual val inAppUpdaterEnabled: Boolean = false

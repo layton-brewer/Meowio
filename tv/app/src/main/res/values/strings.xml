@@ -2556,6 +2556,7 @@
     <string name="backup_qr_with_pin">Scan the code with your phone, or open the address in a browser on the same network. PIN: %1$s</string>
     <string name="backup_web_pin_label">PIN shown on your TV</string>
     <string name="backup_web_pin_wrong">That PIN does not match the one on your TV.</string>
+    <string name="p2p_unavailable_in_build">Peer-to-peer streams are not available in this version of Meowio. Pick another source.</string>
     <string name="web_pin_prompt">Enter the PIN shown on your TV</string>
     <string name="web_pin_locked">Too many wrong PINs. Close and reopen this page on your TV to get a new PIN.</string>
     <string name="web_server_pin">PIN %1$s</string>

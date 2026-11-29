@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.torrent
 
+import com.nuvio.tv.BuildConfig
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -57,7 +58,7 @@ class TorrentSettings @Inject constructor(
 
     val settings: Flow<TorrentSettingsData> = context.torrentDataStore.data.map { prefs ->
         TorrentSettingsData(
-            p2pEnabled = prefs[Keys.P2P_ENABLED] ?: false,
+            p2pEnabled = BuildConfig.FEATURE_P2P_ENABLED && (prefs[Keys.P2P_ENABLED] ?: false),
             enableUpload = prefs[Keys.ENABLE_UPLOAD] ?: true,
             hideTorrentStats = prefs[Keys.HIDE_TORRENT_STATS] ?: true,
             torrentProfile = prefs[Keys.TORRENT_PROFILE]
@@ -70,6 +71,7 @@ class TorrentSettings @Inject constructor(
     }
 
     fun setP2pEnabled(enabled: Boolean) {
+        if (enabled && !BuildConfig.FEATURE_P2P_ENABLED) return
         scope.launch {
             context.torrentDataStore.edit { it[Keys.P2P_ENABLED] = enabled }
         }

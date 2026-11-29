@@ -38,7 +38,9 @@ internal enum class PlaybackSection(
 
 internal fun visiblePlaybackSections(settings: PlayerSettings): List<PlaybackSection> =
     PlaybackSection.entries.filter { section ->
-        section != PlaybackSection.BUFFER_NETWORK || settings.usesExoPlayerEngine
+        (section != PlaybackSection.BUFFER_NETWORK || settings.usesExoPlayerEngine) &&
+            // The Google Play build has no peer-to-peer streaming.
+            (section != PlaybackSection.P2P || com.nuvio.tv.BuildConfig.FEATURE_P2P_ENABLED)
     }
 
 internal val PlayerSettings.usesExoPlayerEngine: Boolean
