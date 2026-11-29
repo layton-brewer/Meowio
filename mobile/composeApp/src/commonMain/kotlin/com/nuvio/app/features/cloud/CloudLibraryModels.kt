@@ -120,5 +120,6 @@ sealed interface CloudLibraryPlaybackResult {
 
     data object MissingCredentials : CloudLibraryPlaybackResult
     data object NotPlayable : CloudLibraryPlaybackResult
-    data class Failed(val message: String? = null) : CloudLibraryPlaybackResult
+    /** [refused]: the service will never play this file (taken down, gone), so another copy may be tried. */
+    data class Failed(val message: String? = null, val refused: Boolean = false) : CloudLibraryPlaybackResult
 }

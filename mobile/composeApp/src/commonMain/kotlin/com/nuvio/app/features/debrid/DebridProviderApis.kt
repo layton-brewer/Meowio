@@ -250,109 +250,164 @@ internal class RealDebridProviderApi(
             ?: buildMagnetUri(resolve)
             ?: return DirectDebridResolveResult.Stale
 
-        return try {
-            val add = RealDebridApiClient.addMagnet(apiKey, magnet)
-            val torrentId = add.body?.id?.takeIf { add.isSuccessful && it.isNotBlank() }
-                ?: return add.toFailureForAdd()
-            // Set when this torrent must stay in the account: it resolved, or it was already there.
-            var resolved = false
-            try {
-                // Right after adding, Real-Debrid can still be reading the torrent's file list.
-                var infoBefore = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
-                repeat(RD_POLL_ATTEMPTS) {
-                    if (!infoBefore.isSuccessful || !infoBefore.body?.files.isNullOrEmpty()) return@repeat
-                    delay(RD_POLL_DELAY_MS)
-                    infoBefore = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
-                }
-                if (!infoBefore.isSuccessful) {
-                    return DirectDebridResolveResult.Stale
-                }
-                // Adding a torrent that is already in the account hands back that same torrent. It
-                // is the user's (their cloud library, or a download in progress) and is never deleted
-                // or re-selected; its already selected files are used as they are.
-                val alreadyInAccount = infoBefore.body?.status?.lowercase() !in RD_NEW_TORRENT_STATUSES
-                if (alreadyInAccount) resolved = true
-                val filesBefore = infoBefore.body?.files.orEmpty()
-                val file = fileSelector.selectFile(
-                    files = filesBefore,
-                    resolve = resolve,
-                    season = season,
-                    episode = episode,
-                ) ?: return DirectDebridResolveResult.Stale
-                val fileId = file.id ?: return DirectDebridResolveResult.Stale
-                if (!alreadyInAccount) {
-                    // For an episode, every video file of the pack is selected (instant when cached),
-                    // so the other episodes of the same pack resolve from this torrent later.
-                    val ids = if (season != null && episode != null) {
-                        (filesBefore.filter { it.id != null && it.displayName().isMainVideoFile() }.mapNotNull { it.id } + fileId)
-                            .distinct().sorted()
-                    } else {
-                        listOf(fileId)
-                    }
-                    val select = RealDebridApiClient.selectFiles(apiKey, torrentId, ids.joinToString(","))
-                    if (!select.isSuccessful && select.status != 202) {
-                        return DirectDebridResolveResult.Stale
-                    }
-                }
+        val hash = resolve.infoHash?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: RealDebridAccount.hashFromMagnet(magnet)
+            ?: return DirectDebridResolveResult.Stale
 
-                // A cached file turns "downloaded" right after it is selected, but Real-Debrid can
-                // take a moment to switch over; give it a few seconds like the website does.
-                var infoAfter = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
-                repeat(RD_POLL_ATTEMPTS) {
-                    val status = infoAfter.body?.status?.lowercase()
-                    if (!infoAfter.isSuccessful || status !in RD_SETTLING_STATUSES) return@repeat
-                    delay(RD_POLL_DELAY_MS)
-                    infoAfter = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
-                }
-                if (!infoAfter.isSuccessful) {
-                    return DirectDebridResolveResult.Stale
-                }
-                // Real-Debrid has no cache lookup any more: a cached torrent is "downloaded" the
-                // moment its file is selected, anything else would have to download first.
-                if (!infoAfter.body?.status.equals("downloaded", ignoreCase = true)) {
-                    return DirectDebridResolveResult.NotCached
-                }
-                val link = infoAfter.body?.downloadLinkFor(fileId)
-                    ?: return DirectDebridResolveResult.Stale
-                val unrestrict = RealDebridApiClient.unrestrictLink(apiKey, link)
-                if (!unrestrict.isSuccessful) {
-                    return DirectDebridResolveResult.Stale
-                }
-                val url = unrestrict.body?.download?.takeIf { it.isNotBlank() }
-                    ?: return DirectDebridResolveResult.Stale
-                resolved = true
-                DirectDebridResolveResult.Success(
-                    url = url,
-                    filename = unrestrict.body.filename?.takeIf { it.isNotBlank() }
-                        ?: file.displayName().takeIf { it.isNotBlank() },
-                    videoSize = unrestrict.body.filesize ?: file.bytes,
-                )
-            } finally {
-                if (!resolved) {
-                    // Also when the lookup was cancelled, or the torrent stays in the account.
-                    withContext(NonCancellable) {
-                        runCatching { RealDebridApiClient.deleteTorrent(apiKey, torrentId) }
-                    }
-                }
+        return try {
+            RealDebridAccount.withHash(apiKey, hash) {
+                resolveLocked(apiKey, magnet, hash, resolve, season, episode)
             }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             DirectDebridResolveResult.Error
         }
     }
+
+    private suspend fun resolveLocked(
+        apiKey: String,
+        magnet: String,
+        hash: String,
+        resolve: StreamClientResolve,
+        season: Int?,
+        episode: Int?,
+    ): DirectDebridResolveResult {
+        // Nothing is added without the full account list: the add could hit the person's torrent.
+        val account = RealDebridAccount.snapshot(apiKey) ?: return DirectDebridResolveResult.Error
+        account.byHash[hash]?.let { owned ->
+            return resolveExisting(apiKey, owned.id, resolve, season, episode)
+        }
+
+        val add = RealDebridApiClient.addMagnet(apiKey, magnet)
+        val torrentId = add.body?.id?.takeIf { add.isSuccessful && it.isNotBlank() }
+            ?: return add.toFailureForAdd()
+        // Adding a torrent that is already in the account hands back that same torrent.
+        if (torrentId in account.ids) return resolveExisting(apiKey, torrentId, resolve, season, episode)
+
+        // Set when this torrent must stay in the account: it resolved, or it may not be ours.
+        var keep = false
+        try {
+            // Right after adding, Real-Debrid can still be reading the torrent's file list.
+            var infoBefore = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
+            repeat(RD_POLL_ATTEMPTS) {
+                if (!infoBefore.isSuccessful || !infoBefore.body?.files.isNullOrEmpty()) return@repeat
+                delay(RD_POLL_DELAY_MS)
+                infoBefore = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
+            }
+            if (!infoBefore.isSuccessful) {
+                // Unknown state: it may be the person's, so it stays.
+                keep = true
+                return DirectDebridResolveResult.Stale
+            }
+            if (infoBefore.body?.status?.lowercase() !in RealDebridAccount.NEW_TORRENT_STATUSES) {
+                // Further along than a fresh add, so it was already there. Read it only.
+                keep = true
+                return resolveExisting(apiKey, torrentId, resolve, season, episode)
+            }
+            val filesBefore = infoBefore.body?.files.orEmpty()
+            val file = fileSelector.selectFile(
+                files = filesBefore,
+                resolve = resolve,
+                season = season,
+                episode = episode,
+            ) ?: return DirectDebridResolveResult.Stale
+            val fileId = file.id ?: return DirectDebridResolveResult.Stale
+            // For an episode, every video file of the pack is selected (instant when cached),
+            // so the other episodes of the same pack resolve from this torrent later.
+            val ids = if (season != null && episode != null) {
+                (filesBefore.filter { it.id != null && it.displayName().isMainVideoFile() }.mapNotNull { it.id } + fileId)
+                    .distinct().sorted()
+            } else {
+                listOf(fileId)
+            }
+            val select = RealDebridApiClient.selectFiles(apiKey, torrentId, ids.joinToString(","))
+            if (!select.isSuccessful && select.status != 202) {
+                return DirectDebridResolveResult.Stale
+            }
+
+            // A cached file turns "downloaded" right after it is selected, but Real-Debrid can
+            // take a moment to switch over; give it a few seconds like the website does.
+            var infoAfter = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
+            repeat(RD_POLL_ATTEMPTS) {
+                val status = infoAfter.body?.status?.lowercase()
+                if (!infoAfter.isSuccessful || status !in RD_SETTLING_STATUSES) return@repeat
+                delay(RD_POLL_DELAY_MS)
+                infoAfter = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
+            }
+            if (!infoAfter.isSuccessful) {
+                return DirectDebridResolveResult.Stale
+            }
+            // Real-Debrid has no cache lookup any more: a cached torrent is "downloaded" the
+            // moment its file is selected, anything else would have to download first.
+            if (!infoAfter.body?.status.equals("downloaded", ignoreCase = true)) {
+                return DirectDebridResolveResult.NotCached
+            }
+            val link = infoAfter.body?.downloadLinkFor(fileId)
+                ?: return DirectDebridResolveResult.Stale
+            val result = unrestrict(apiKey, link, file)
+            if (result is DirectDebridResolveResult.Success) {
+                keep = true
+                RealDebridAccount.remember(
+                    apiKey,
+                    hash,
+                    RealDebridAccount.Torrent(torrentId, "downloaded", infoAfter.body?.filename, infoAfter.body?.bytes),
+                )
+            }
+            return result
+        } finally {
+            if (!keep) {
+                // Only a torrent this call just created; also when the lookup was cancelled.
+                withContext(NonCancellable) {
+                    runCatching { RealDebridApiClient.deleteTorrent(apiKey, torrentId) }
+                }
+            }
+        }
+    }
+
+    /** A torrent already in the account: read only, never selected, re-selected or deleted. */
+    private suspend fun resolveExisting(
+        apiKey: String,
+        torrentId: String,
+        resolve: StreamClientResolve,
+        season: Int?,
+        episode: Int?,
+    ): DirectDebridResolveResult {
+        val info = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
+        if (!info.isSuccessful) return DirectDebridResolveResult.Stale
+        val body = info.body ?: return DirectDebridResolveResult.Stale
+        if (!body.status.equals("downloaded", ignoreCase = true)) return DirectDebridResolveResult.NotCached
+        val file = fileSelector.selectFile(
+            files = body.files.orEmpty(),
+            resolve = resolve,
+            season = season,
+            episode = episode,
+        ) ?: return DirectDebridResolveResult.Stale
+        // A file the person did not select has no link, and selecting it would change their torrent.
+        if (file.selected != 1) return DirectDebridResolveResult.NotCached
+        val fileId = file.id ?: return DirectDebridResolveResult.Stale
+        val link = body.downloadLinkFor(fileId) ?: return DirectDebridResolveResult.Stale
+        return unrestrict(apiKey, link, file)
+    }
+
+    private suspend fun unrestrict(apiKey: String, link: String, file: RealDebridTorrentFileDto): DirectDebridResolveResult {
+        val unrestrict = RealDebridApiClient.unrestrictLink(apiKey, link)
+        if (!unrestrict.isSuccessful) {
+            return DirectDebridResolveResult.Stale
+        }
+        val body = unrestrict.body ?: return DirectDebridResolveResult.Stale
+        val url = body.download?.takeIf { it.isNotBlank() } ?: return DirectDebridResolveResult.Stale
+        return DirectDebridResolveResult.Success(
+            url = url,
+            filename = body.filename?.takeIf { it.isNotBlank() }
+                ?: file.displayName().takeIf { it.isNotBlank() },
+            videoSize = body.filesize ?: file.bytes,
+        )
+    }
 }
 
 private const val RD_POLL_ATTEMPTS = 5
 private const val RD_POLL_DELAY_MS = 1_000L
 private val RD_SETTLING_STATUSES = setOf("magnet_conversion", "waiting_files_selection", "queued")
-
-/**
- * States of a torrent that was just added; any other state means it was already in the account
- * and it is left exactly as it is (never deleted or re-selected). A torrent Real-Debrid moves
- * straight to another state may be left behind as junk, which is accepted: deleting the user's
- * own torrents emptied the cloud library and broke downloads before.
- */
-private val RD_NEW_TORRENT_STATUSES = setOf("magnet_conversion", "waiting_files_selection")
 
 private fun buildMagnetUri(resolve: StreamClientResolve): String? {
     val hash = resolve.infoHash?.takeIf { it.isNotBlank() } ?: return null

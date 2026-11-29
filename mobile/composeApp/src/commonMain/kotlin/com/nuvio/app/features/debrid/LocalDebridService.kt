@@ -124,8 +124,9 @@ private fun kotlinx.serialization.json.JsonElement?.asLongOrNull(): Long? {
  * Real-Debrid turned off its cache lookup in late 2024, so this answers honestly with what can
  * still be known:
  * 1. torrents already finished in the person's account play at once (one list call);
- * 2. for a few more hashes, add the magnet, select its files and look: a cached torrent is
- *    "downloaded" straight away. The probe torrent is always deleted again.
+ * 2. for a few more hashes that are not in the account, add the magnet, select its files and
+ *    look: a cached torrent is "downloaded" straight away. Only that probe torrent, which this
+ *    app just created, is deleted again. Torrents already in the account are never touched.
  * Hashes beyond the probe budget stay unchecked (shown as unknown, not "not cached").
  */
 internal object RealDebridCacheProbe {
@@ -133,28 +134,33 @@ internal object RealDebridCacheProbe {
     // auto-play often runs out of cached candidates.
     private const val PROBES_PER_CHECK = 8
     private const val RESULT_TTL_MS = 30 * 60 * 1000L
-    private const val OWNED_TTL_MS = 60 * 1000L
 
     private val mutex = Mutex()
     private val results = mutableMapOf<String, Pair<LocalDebridCachedItem?, Long>>()
-    private var owned: Triple<String, Map<String, LocalDebridCachedItem>, Long>? = null
     private val probeSlots = Semaphore(3)
 
     suspend fun check(apiKey: String, hashes: List<String>): LocalDebridCacheCheck? {
         val wanted = hashes.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct()
         if (wanted.isEmpty()) return LocalDebridCacheCheck(emptyMap(), emptySet())
         val now = Clock.System.now().toEpochMilliseconds()
-        val ownedTorrents = ownedTorrents(apiKey, now) ?: return null
+        // Without the full account list nothing is probed: a probe could hit the person's torrent.
+        val account = RealDebridAccount.snapshot(apiKey) ?: return null
 
         val cached = mutableMapOf<String, LocalDebridCachedItem>()
         val checked = mutableSetOf<String>()
         val toProbe = mutableListOf<String>()
         mutex.withLock {
             for (hash in wanted) {
-                val ownedItem = ownedTorrents[hash]
+                val owned = account.byHash[hash]
                 val remembered = results["$apiKey|$hash"]?.takeIf { it.second > now }
                 when {
-                    ownedItem != null -> { cached[hash] = ownedItem; checked += hash }
+                    owned != null -> {
+                        // In the account: finished plays at once, anything else is left unchecked.
+                        if (owned.isDownloaded) {
+                            cached[hash] = LocalDebridCachedItem(name = owned.filename, size = owned.bytes)
+                            checked += hash
+                        }
+                    }
                     remembered != null -> { remembered.first?.let { cached[hash] = it }; checked += hash }
                     toProbe.size < PROBES_PER_CHECK -> toProbe += hash
                 }
@@ -166,7 +172,7 @@ internal object RealDebridCacheProbe {
         }
         mutex.withLock {
             probed.forEach { (hash, outcome) ->
-                if (outcome == null) return@forEach // network trouble: leave it unchecked
+                if (outcome == null) return@forEach // network trouble or the person's torrent: leave it unchecked
                 checked += hash
                 val item = outcome.getOrNull()
                 if (item != null) cached[hash] = item
@@ -176,65 +182,44 @@ internal object RealDebridCacheProbe {
         return LocalDebridCacheCheck(cached, checked)
     }
 
-    private suspend fun ownedTorrents(apiKey: String, now: Long): Map<String, LocalDebridCachedItem>? {
-        mutex.withLock { owned?.takeIf { it.first == apiKey && it.third > now }?.let { return it.second } }
-        val response = try {
-            RealDebridApiClient.listTorrents(apiKey)
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            return null
-        }
-        if (!response.isSuccessful) return null
-        val map = response.body.orEmpty()
-            .filter { it.status.equals("downloaded", ignoreCase = true) }
-            .mapNotNull { torrent ->
-                val hash = torrent.hash?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                hash to LocalDebridCachedItem(name = torrent.filename, size = torrent.bytes)
-            }
-            .toMap()
-        mutex.withLock { owned = Triple(apiKey, map, now + OWNED_TTL_MS) }
-        return map
-    }
-
     /** null = could not tell; success(null) = not cached; success(item) = cached. */
-    private suspend fun probe(apiKey: String, hash: String): Result<LocalDebridCachedItem?>? {
-        var torrentId: String? = null
-        return try {
-            val add = RealDebridApiClient.addMagnet(apiKey, "magnet:?xt=urn:btih:$hash")
-            val addedId = add.body?.id?.takeIf { add.isSuccessful && it.isNotBlank() } ?: return null
-            // Adding a torrent that is already in the account hands back that same torrent: read its
-            // state and leave it alone (never select or delete the user's own torrent).
-            val existing = RealDebridApiClient.getTorrentInfo(apiKey, addedId)
-            if (!existing.isSuccessful) return null
-            val existingStatus = existing.body?.status?.lowercase()
-            if (existingStatus != "magnet_conversion" && existingStatus != "waiting_files_selection") {
-                return if (existingStatus == "downloaded") {
-                    Result.success(LocalDebridCachedItem(name = existing.body?.filename, size = existing.body?.bytes))
+    private suspend fun probe(apiKey: String, hash: String): Result<LocalDebridCachedItem?>? =
+        RealDebridAccount.withHash(apiKey, hash) {
+            var torrentId: String? = null
+            try {
+                // Re-read under the hash lock: playback may have just kept this torrent.
+                val account = RealDebridAccount.snapshot(apiKey) ?: return@withHash null
+                if (hash in account.byHash) return@withHash null
+                val add = RealDebridApiClient.addMagnet(apiKey, "magnet:?xt=urn:btih:$hash")
+                val addedId = add.body?.id?.takeIf { add.isSuccessful && it.isNotBlank() } ?: return@withHash null
+                // Adding a torrent that is already in the account hands back that same torrent:
+                // leave it alone (never select or delete the person's own torrent).
+                if (addedId in account.ids) return@withHash null
+                val existing = RealDebridApiClient.getTorrentInfo(apiKey, addedId)
+                if (!existing.isSuccessful) return@withHash null
+                val existingStatus = existing.body?.status?.lowercase()
+                if (existingStatus !in RealDebridAccount.NEW_TORRENT_STATUSES) return@withHash null
+                torrentId = addedId
+                val select = RealDebridApiClient.selectFiles(apiKey, addedId, "all")
+                if (!select.isSuccessful && select.status != 202) return@withHash null
+                val info = RealDebridApiClient.getTorrentInfo(apiKey, addedId)
+                if (!info.isSuccessful) return@withHash null
+                val body = info.body
+                if (body?.status.equals("downloaded", ignoreCase = true)) {
+                    Result.success(LocalDebridCachedItem(name = body?.filename, size = body?.bytes))
                 } else {
-                    null
+                    Result.success(null)
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                null
+            } finally {
+                // Only the probe torrent this call created; also when the check was cancelled.
+                torrentId?.let { id ->
+                    withContext(NonCancellable) { runCatching { RealDebridApiClient.deleteTorrent(apiKey, id) } }
                 }
             }
-            torrentId = addedId
-            val select = RealDebridApiClient.selectFiles(apiKey, addedId, "all")
-            if (!select.isSuccessful && select.status != 202) return null
-            val info = RealDebridApiClient.getTorrentInfo(apiKey, torrentId)
-            if (!info.isSuccessful) return null
-            val body = info.body
-            if (body?.status.equals("downloaded", ignoreCase = true)) {
-                Result.success(LocalDebridCachedItem(name = body?.filename, size = body?.bytes))
-            } else {
-                Result.success(null)
-            }
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            null
-        } finally {
-            // Also when the check was cancelled: otherwise the probe torrent stays in the account.
-            torrentId?.let { id ->
-                withContext(NonCancellable) { runCatching { RealDebridApiClient.deleteTorrent(apiKey, id) } }
-            }
         }
-    }
 }
 
 /**

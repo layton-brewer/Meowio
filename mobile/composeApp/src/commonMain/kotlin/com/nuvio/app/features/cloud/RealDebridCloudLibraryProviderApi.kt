@@ -57,7 +57,10 @@ internal class RealDebridCloudLibraryProviderApi : CloudLibraryProviderApi {
         return try {
             val response = RealDebridApiClient.unrestrictLink(apiKey, link)
             val url = response.body?.download?.takeIf { response.isSuccessful && it.isNotBlank() }
-                ?: return CloudLibraryPlaybackResult.Failed(realDebridErrorText(response.status, response.rawBody))
+                ?: return CloudLibraryPlaybackResult.Failed(
+                    realDebridErrorText(response.status, response.rawBody),
+                    refused = realDebridRefusedForGood(response.status, response.rawBody),
+                )
             CloudLibraryPlaybackResult.Success(
                 url = url,
                 filename = response.body.filename?.takeIf { it.isNotBlank() } ?: file.name,
@@ -94,6 +97,13 @@ internal fun realDebridErrorText(status: Int, rawBody: String): String {
     }
     val reason = code?.replace('_', ' ') ?: "HTTP $status"
     return "Real-Debrid: $reason"
+}
+
+/** True only when Real-Debrid will never serve this file again; busy or unreachable hosts are not. */
+internal fun realDebridRefusedForGood(status: Int, rawBody: String): Boolean {
+    val code = Regex("\"error\"\\s*:\\s*\"([^\"]+)\"").find(rawBody)?.groupValues?.get(1)
+    return code == "infringing_file" || code == "file_unavailable" || code == "unavailable_file" ||
+        status == 404 || status == 451
 }
 
 private const val MAX_INFO_LOOKUPS = 150

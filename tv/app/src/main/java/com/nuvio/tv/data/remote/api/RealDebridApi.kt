@@ -61,7 +61,8 @@ interface RealDebridApi {
     @GET("torrents")
     suspend fun listTorrents(
         @Header("Authorization") authorization: String,
-        @Query("limit") limit: Int = 1000
+        @Query("limit") limit: Int = 1000,
+        @Query("page") page: Int? = null
     ): Response<List<RealDebridTorrentInfoDto>>
 
     @GET("https://api.real-debrid.com/oauth/v2/device/code")
