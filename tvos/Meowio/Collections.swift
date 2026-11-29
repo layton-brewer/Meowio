@@ -92,7 +92,7 @@ struct FolderRoute: Hashable {
 /// The TMDB key: the one the user typed in Settings, else the one built into this build. Empty means TMDB is off.
 enum TMDB {
     static var key: String {
-        let own = (ProfileScope.defaults.string(forKey: "tmdbKey") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let own = (ProfileScope.defaults.secret(forKey: "tmdbKey") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return own.isEmpty ? BuildSecrets.tmdbApiKey : own
     }
     static var available: Bool { !key.isEmpty }
