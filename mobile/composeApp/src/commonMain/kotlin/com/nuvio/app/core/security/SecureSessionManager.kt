@@ -1,5 +1,6 @@
 package com.nuvio.app.core.security
 
+import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.auth.SessionManager
 import io.github.jan.supabase.auth.SettingsSessionManager
 import io.github.jan.supabase.auth.user.UserSession
@@ -20,6 +21,7 @@ internal expect object SecureSessionStore {
  * over and removes the plain copy only after the encrypted one reads back, so the update never
  * signs anyone out. Where encryption is unavailable, the session is kept as before.
  */
+@OptIn(SupabaseInternal::class)
 internal class SecureSessionManager(
     private val legacy: SessionManager = SettingsSessionManager()
 ) : SessionManager {

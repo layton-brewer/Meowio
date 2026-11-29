@@ -2,6 +2,7 @@ package com.nuvio.tv.core.security
 
 import android.content.Context
 import android.util.Log
+import io.github.jan.supabase.annotations.SupabaseInternal
 import io.github.jan.supabase.auth.SessionManager
 import io.github.jan.supabase.auth.SettingsSessionManager
 import io.github.jan.supabase.auth.user.UserSession
@@ -16,6 +17,7 @@ import kotlinx.coroutines.withContext
  * moves it here and removes the plain copy only after the encrypted one reads back, so updating
  * never signs anyone out.
  */
+@OptIn(SupabaseInternal::class)
 class KeystoreSessionManager(
     context: Context,
     private val legacy: SessionManager = SettingsSessionManager()
