@@ -10,6 +10,8 @@ internal expect object DebridSettingsStorage {
     fun loadPreferredResolverProviderId(): String?
     fun savePreferredResolverProviderId(providerId: String)
     fun loadProviderApiKey(providerId: String): String?
+    /** True when a key is stored for [providerId] but cannot be decrypted right now. */
+    fun hasUnreadableProviderApiKey(providerId: String): Boolean
     fun saveProviderApiKey(providerId: String, apiKey: String)
     fun loadTorboxApiKey(): String?
     fun saveTorboxApiKey(apiKey: String)

@@ -7,6 +7,7 @@ import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.features.debrid.DebridProviders
 import com.nuvio.app.features.debrid.DebridSettings
 import com.nuvio.app.features.debrid.DebridSettingsRepository
+import com.nuvio.app.features.debrid.DebridSettingsStorage
 import com.nuvio.app.features.mdblist.MdbListSettings
 import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
@@ -267,11 +268,24 @@ object ProviderCredentialSync {
                 baselineSnapshots.getOrPut(credentialScope) { previous }
             }
             if (baseline == snapshot) return@withLock
+            // A key that is stored but could not be decrypted reads as empty: that is not the user
+            // removing it, so the account keeps its value.
+            val toPush = snapshot.copy(
+                values = snapshot.values.map { value ->
+                    val providerId = DebridProviders.all().firstOrNull { ProviderCredentialIds.debrid(it.id) == value.provider }?.id
+                    if (value.value.isEmpty() && providerId != null && DebridSettingsStorage.hasUnreadableProviderApiKey(providerId)) {
+                        baseline.values.firstOrNull { it.provider == value.provider && it.field == value.field } ?: value
+                    } else {
+                        value
+                    }
+                },
+            )
+            if (toPush == baseline) return@withLock
 
             try {
-                pushSnapshot(snapshot)
+                pushSnapshot(toPush)
                 synchronized(stateLock) {
-                    baselineSnapshots[credentialScope] = snapshot
+                    baselineSnapshots[credentialScope] = toPush
                 }
             } catch (error: CancellationException) {
                 throw error

@@ -30,4 +30,10 @@ actual object AuthStorage {
     actual fun saveFlag(key: String, value: Boolean) {
         preferences?.edit()?.putBoolean(key, value)?.apply()
     }
+
+    actual fun loadString(key: String): String? = preferences?.getString(key, null)
+
+    actual fun saveString(key: String, value: String?) {
+        preferences?.edit()?.apply { if (value == null) remove(key) else putString(key, value) }?.apply()
+    }
 }

@@ -488,12 +488,9 @@ object ProfileSettingsSync {
         StreamBadgeSettingsStorage.replaceFromSyncPayload(blob.features.streamBadgeSettings)
         StreamBadgeSettingsRepository.onProfileChanged()
 
+        // Provider keys are left exactly as stored (never decrypted and rewritten on a pull).
         DebridSettingsStorage.replaceFromSyncPayload(
-            preservingLocalProfileCredentials(
-                PROFILE_DEBRID_SETTINGS_FEATURE,
-                blob.features.debridSettings,
-                DebridSettingsStorage.exportToSyncPayload(),
-            ),
+            withoutProfileCredentials(PROFILE_DEBRID_SETTINGS_FEATURE, blob.features.debridSettings),
         )
         DebridSettingsRepository.onProfileChanged()
 
@@ -507,11 +504,7 @@ object ProfileSettingsSync {
         TmdbSettingsRepository.onProfileChanged()
 
         MdbListSettingsStorage.replaceFromSyncPayload(
-            preservingLocalProfileCredentials(
-                PROFILE_MDBLIST_SETTINGS_FEATURE,
-                blob.features.mdbListSettings,
-                MdbListSettingsStorage.exportToSyncPayload(),
-            ),
+            withoutProfileCredentials(PROFILE_MDBLIST_SETTINGS_FEATURE, blob.features.mdbListSettings),
         )
         MdbListMetadataService.clearCache()
         MdbListSettingsRepository.onProfileChanged()

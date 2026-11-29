@@ -81,9 +81,14 @@ internal actual object PlatformLocalAccountDataCleaner {
         "live_tv_",
         "introdb_api_key",
         "animeskip_",
+        // What this device remembered about the account's shared settings.
+        "meowio_cross_device_settings_",
     )
 
-    actual fun wipe() {
+    // Provider keys, Live TV and VPN: kept when the session was lost rather than signed out.
+    private val deviceSecretPrefixes = setOf("debrid_", "tmdb_", "live_tv_", "introdb_api_key", "animeskip_")
+
+    actual fun wipe(keepDeviceSecrets: Boolean) {
         val defaults = NSUserDefaults.standardUserDefaults
 
         plainKeys.forEach(defaults::removeObjectForKey)
@@ -102,7 +107,8 @@ internal actual object PlatformLocalAccountDataCleaner {
 
         for (key in defaults.dictionaryRepresentation().keys) {
             val keyString = key as? String ?: continue
-            if (accountKeyPrefixes.any(keyString::startsWith)) {
+            val prefixes = if (keepDeviceSecrets) accountKeyPrefixes - deviceSecretPrefixes else accountKeyPrefixes
+            if (prefixes.any(keyString::startsWith)) {
                 defaults.removeObjectForKey(keyString)
             }
         }

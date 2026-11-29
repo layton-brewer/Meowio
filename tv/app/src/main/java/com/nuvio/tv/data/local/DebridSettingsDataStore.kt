@@ -60,6 +60,26 @@ class DebridSettingsDataStore @Inject constructor(
     private val streamNameTemplateKey = stringPreferencesKey("debrid_stream_name_template")
     private val streamDescriptionTemplateKey = stringPreferencesKey("debrid_stream_description_template")
 
+    private val lastReadableKeys = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * A stored key that cannot be decrypted for a moment keeps its last readable value, so a Keystore
+     * hiccup never reads as the user clearing the key (which would be sent to the account).
+     */
+    private fun openKey(profileId: Int, name: String, stored: String?): String {
+        val cacheKey = "$profileId|$name"
+        if (stored.isNullOrEmpty()) {
+            lastReadableKeys.remove(cacheKey)
+            return ""
+        }
+        val opened = SecretCipher.open(stored)
+        if (opened != null) {
+            lastReadableKeys[cacheKey] = opened
+            return opened
+        }
+        return lastReadableKeys[cacheKey] ?: ""
+    }
+
     val settings: Flow<DebridSettings> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { prefs ->
             val storedStreamSortMode = enumValueOrDefault(
@@ -77,9 +97,9 @@ class DebridSettingsDataStore @Inject constructor(
                 )
             val streamSortMode = legacyModeForSortCriteria(streamPreferences.sortCriteria)
             // Each key is decrypted once per update and reused below.
-            val torboxApiKey = SecretCipher.open(prefs[torboxApiKeyKey]) ?: ""
-            val premiumizeApiKey = SecretCipher.open(prefs[premiumizeApiKeyKey]) ?: ""
-            val realDebridApiKey = SecretCipher.open(prefs[realDebridApiKeyKey]) ?: ""
+            val torboxApiKey = openKey(pid, "torbox", prefs[torboxApiKeyKey])
+            val premiumizeApiKey = openKey(pid, "premiumize", prefs[premiumizeApiKeyKey])
+            val realDebridApiKey = openKey(pid, "realdebrid", prefs[realDebridApiKeyKey])
             DebridSettings(
                 enabled = prefs[enabledKey] ?: false,
                 cloudLibraryEnabled = prefs[cloudLibraryEnabledKey] ?: true,

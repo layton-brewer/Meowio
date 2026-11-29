@@ -115,13 +115,27 @@ class LiveTvRepository @Inject constructor(
             LiveTvVpnNative.mayRoute = LiveVpnGuard::mayRoute
         }
 
-        /** Saves the VPN settings (WireGuard private keys included) encrypted on this device. */
+        /** Live TV values holding secrets: VPN keys and playlists with Xtream logins. */
+        val SEALED_KEYS = setOf("vpn", "sources", "source")
+
+        /**
+         * Saves the VPN settings (WireGuard private keys included) and playlists encrypted on this
+         * device. Values saved before that are sealed the first time they are read.
+         */
         fun sealedVpn(storage: LiveTvStorage): LiveTvStorage = object : LiveTvStorage {
-            override suspend fun read(key: String): String? =
-                if (key == "vpn") LiveTvSecretBox.open(storage.read(key)) else storage.read(key)
+            override suspend fun read(key: String): String? {
+                val stored = storage.read(key)
+                if (key !in SEALED_KEYS) return stored
+                if (!stored.isNullOrEmpty() && !stored.startsWith("enc1:")) {
+                    val sealed = LiveTvSecretBox.seal(stored)
+                    if (sealed != null && sealed != stored && LiveTvSecretBox.open(sealed) == stored) storage.write(key, sealed)
+                    return stored
+                }
+                return LiveTvSecretBox.open(stored)
+            }
 
             override suspend fun write(key: String, value: String?) =
-                storage.write(key, if (key == "vpn") LiveTvSecretBox.seal(value) else value)
+                storage.write(key, if (key in SEALED_KEYS) LiveTvSecretBox.seal(value) else value)
         }
     }
 

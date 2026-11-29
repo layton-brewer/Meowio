@@ -41,6 +41,8 @@ internal actual object PlatformLocalAccountDataCleaner {
         "nuvio_collections",
         "nuvio_plugins",
         "nuvio_member_access",
+        // What this device remembered about the account's shared settings.
+        "meowio_cross_device_settings",
     )
 
     private var appContext: Context? = null
@@ -49,9 +51,11 @@ internal actual object PlatformLocalAccountDataCleaner {
         appContext = context.applicationContext
     }
 
-    actual fun wipe() {
+    private val deviceSecretPreferenceNames = setOf("nuvio_debrid_settings", "nuvio_tmdb_settings", "nuvio_live_tv")
+
+    actual fun wipe(keepDeviceSecrets: Boolean) {
         val context = appContext ?: return
-        preferenceNames.forEach { name ->
+        preferenceNames.filterNot { keepDeviceSecrets && it in deviceSecretPreferenceNames }.forEach { name ->
             context.getSharedPreferences(name, Context.MODE_PRIVATE)
                 .edit()
                 .clear()

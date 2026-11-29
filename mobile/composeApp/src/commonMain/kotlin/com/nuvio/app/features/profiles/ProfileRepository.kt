@@ -501,7 +501,8 @@ object ProfileRepository {
         val raw = ProfilePinCacheStorage.loadPayload(profileIndex).orEmpty().trim()
         if (raw.isEmpty()) return
         val cached = runCatching { json.decodeFromString<CachedProfilePinPayload>(raw) }.getOrNull() ?: return
-        val until = pinClockNowMs() + retryAfterSeconds * 1000L
+        // Capped at the longest offline lockout, so a wrong answer cannot lock a profile for days.
+        val until = pinClockNowMs() + retryAfterSeconds.coerceIn(0, MAX_PIN_LOCKOUT_SECONDS) * 1000L
         if (until <= cached.lockedUntilEpochMs) return
         ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(cached.copy(lockedUntilEpochMs = until)))
     }
@@ -551,6 +552,13 @@ object ProfileRepository {
         }
 
         val now = pinClockNowMs()
+        // A lock set under a clock that was later moved back would otherwise outlast its length.
+        if (cached.lockedUntilEpochMs - now > MAX_PIN_LOCKOUT_SECONDS * 1000L) {
+            val lockMs = offlinePinLockoutMs(cached.failedAttempts)
+            val repaired = cached.copy(lockedUntilEpochMs = if (lockMs > 0L) now + lockMs else 0L)
+            ProfilePinCacheStorage.savePayload(profileIndex, json.encodeToString(repaired))
+            return verifyPinLocally(profileIndex, pin)
+        }
         if (cached.lockedUntilEpochMs > now) {
             return PinVerifyResult(
                 unlocked = false,
@@ -640,3 +648,6 @@ data class ProfileLockState(
     @kotlinx.serialization.SerialName("pin_enabled") val pinEnabled: Boolean = false,
     @kotlinx.serialization.SerialName("pin_locked_until") val pinLockedUntil: String? = null,
 )
+
+/** The longest a PIN lockout lasts (the offline lockout tops out at one hour). */
+private const val MAX_PIN_LOCKOUT_SECONDS = 3600

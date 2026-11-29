@@ -40,7 +40,7 @@ import platform.Foundation.currentLocale
 internal actual object LiveTvPlatformStorage {
     // VPN profiles (WireGuard private keys, proxy logins), playlists with Xtream logins and the AI key
     // are sealed with the Keychain-held key. Plain values from older versions are sealed on first read.
-    private val secretKeys = setOf("vpn", "sources", "ai_api_key")
+    private val secretKeys = setOf("vpn", "sources", "source", "ai_api_key")
 
     actual fun load(key: String): String? {
         val scopedKey = ProfileScopedKey.of("live_tv_$key")
